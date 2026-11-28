@@ -15,3 +15,4 @@ trigger: always_on
 3. **Trace all consumers when renaming/aliasing devices:** Device aliases must stay synchronized across `sensor.py` (`entity_target`, `bermuda_device_name`, `apply_device_alias`), `__init__.py` (`_state_payload`), and `persons.py` (`PersonTracker._alias_maps`).
 4. **Keep read/poll paths cheap:** Reuse the cached `FingerprintTracker` model in `_state_payload` and `zone_quality`.
 5. **Always verify & rebuild before finishing:** Run `py_compile`, `pytest tests/ -q`, `node --check` on `ble-area-panel.js`, and rebuild `dist/ble_area_learning.tar.gz`.
+6. **Always use git with descriptive commits:** Commit all completed changes with clear, descriptive commit messages (e.g. `feat: ...`, `fix: ...`, `docs: ...`).
