@@ -1,0 +1,192 @@
+"""Person-level area tracking with multi-tracker priority and dwell hysteresis."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+
+from .const import DOMAIN
+from .sensor import alias_slug
+from .storage import DEFAULT_TRACKING, get_data
+
+_LOGGER = logging.getLogger(__name__)
+
+KINDS = ("wearable", "watch", "phone", "tag")
+CHARGING_STATES = ("charging", "full", "on", "true")
+TICK_S = 5
+
+
+def tracker_status(t: dict, info: dict | None, now: float, cfg: dict) -> str | None:
+    if not info or info.get("updated") is None or now - info["updated"] > cfg["stale_s"]:
+        return "not seen"
+    if info.get("charging"):
+        return "charging"
+    if not info.get("zone"):
+        return "no zone"
+    return None
+
+
+def pick_tracker(trackers: list[dict], infos: dict, now: float, cfg: dict):
+    status = {t["key"]: tracker_status(t, infos.get(t["key"]), now, cfg) for t in trackers}
+    usable = [t["key"] for t in trackers if status[t["key"]] is None]
+    if usable:
+        status[usable[0]] = "active"
+        return usable[0], status
+    return None, status
+
+
+class Dwell:
+    """Confirm a zone change only after holding for ``dwell_s``."""
+
+    def __init__(self) -> None:
+        self.value = None
+        self.since = None
+        self._pending = None
+        self._pending_at = None
+
+    def feed(self, value, now: float, dwell_s: float) -> bool:
+        if value == self.value:
+            self._pending = None
+            return False
+        if value != self._pending:
+            self._pending, self._pending_at = value, now
+        if now - self._pending_at >= dwell_s or (self.value is None and value is not None):
+            self.value, self.since, self._pending = value, now, None
+            return True
+        return False
+
+
+class PersonTracker:
+    """Publishes ``sensor.ble_area_person_<id>_area`` and ``sensor.ble_area_zone_<slug>``."""
+
+    def __init__(self, hass) -> None:
+        self.hass = hass
+        self.dwell: dict[str, Dwell] = {}
+        self.status: dict[str, dict] = {}
+        self._published: set[str] = set()
+        self._task = None
+
+    def start(self) -> None:
+        if self._task is None:
+            self._task = self.hass.async_create_task(self._run())
+
+    def stop(self) -> None:
+        if self._task:
+            self._task.cancel()
+            self._task = None
+        for eid in list(self._published):
+            self.hass.states.async_remove(eid)
+        self._published.clear()
+
+    async def _run(self) -> None:
+        while True:
+            try:
+                self.tick(time.time())
+            except Exception as e:
+                _LOGGER.warning("BLE Area person tick failed: %s", e)
+            await asyncio.sleep(TICK_S)
+
+    def _alias_maps(self) -> tuple[dict[str, str], dict[str, str]]:
+        from .sensor import resolve_device_alias
+        data = get_data(self.hass)
+        raw_to_slug, slug_to_raw = {}, {}
+        live_map = self.hass.data.get(DOMAIN, {}).get("live") or {}
+        keys = set(live_map.keys()) | set((data.get("device_aliases") or {}).keys())
+        for raw in keys:
+            alias = resolve_device_alias(self.hass, raw)
+            if alias:
+                s = alias_slug(alias, raw)
+                raw_to_slug[raw] = s
+                slug_to_raw[s] = raw
+        return raw_to_slug, slug_to_raw
+
+    def _info(self, t: dict, live_by_key: dict, raw_to_slug: dict[str, str]) -> dict:
+        key = t["key"]
+        rec = live_by_key.get(key)
+        sensor_key = raw_to_slug.get(key, key)
+        st = self.hass.states.get(f"sensor.{sensor_key}_ble_area")
+        if st is None and sensor_key != key:
+            st = self.hass.states.get(f"sensor.{key}_ble_area")
+        zone = st.state if st and st.state not in ("unknown", "unavailable", "") else None
+        charging = False
+        if t.get("charging"):
+            cs = self.hass.states.get(t["charging"])
+            charging = bool(cs and cs.state.lower() in CHARGING_STATES)
+        return {
+            "zone": zone,
+            "updated": rec.get("updated") if rec else None,
+            "charging": charging,
+        }
+
+    def tick(self, now: float) -> None:
+        data = get_data(self.hass)
+        cfg = {**DEFAULT_TRACKING, **(data.get("tracking") or {})}
+        raw_to_slug, slug_to_raw = self._alias_maps()
+
+        live_raw = self.hass.data.get(DOMAIN, {}).get("live") or {}
+        live_by_key = dict(live_raw)
+        for ent, rec in live_raw.items():
+            if ent in raw_to_slug:
+                live_by_key[raw_to_slug[ent]] = rec
+            elif ent in slug_to_raw:
+                live_by_key[slug_to_raw[ent]] = rec
+
+        seen: set[str] = set()
+        zone_counts: dict[str, int] = {z: 0 for z in (data.get("zones") or {})}
+
+        for pid, p in (data.get("persons") or {}).items():
+            trackers = p.get("trackers") or []
+            if not trackers:
+                continue
+            infos = {t["key"]: self._info(t, live_by_key, raw_to_slug) for t in trackers}
+            key, statuses = pick_tracker(trackers, infos, now, cfg)
+            person_state = self.hass.states.get(pid)
+            away = person_state is not None and person_state.state not in ("home",)
+            raw = "away" if away and key is None else (infos[key]["zone"] if key else None)
+            d = self.dwell.setdefault(pid, Dwell())
+            old = d.value
+            changed = d.feed(raw, now, cfg["dwell_s"])
+            self.status[pid] = {"tracker": key, "trackers": statuses, "zone": d.value}
+            eid = f"sensor.ble_area_person_{pid.split('.', 1)[1]}_area"
+            seen.add(eid)
+            name = person_state.attributes.get("friendly_name") if person_state else pid
+            self.hass.states.async_set(eid, d.value or "unknown", {
+                "friendly_name": f"{name} BLE Area",
+                "icon": "mdi:account-badge",
+                "person": pid,
+                "tracker": key,
+                "trackers": statuses,
+                "since": d.since,
+            })
+            self._published.add(eid)
+            if d.value in zone_counts:
+                zone_counts[d.value] += 1
+            if changed and old is not None:
+                self.hass.bus.async_fire("ble_area_person_changed", {
+                    "person": pid, "from": old, "to": d.value, "tracker": key,
+                })
+
+        zone_sensors = self.hass.data.get(DOMAIN, {}).get("zone_sensors") or {}
+        for zname, cnt in zone_counts.items():
+            zslug = re.sub(r"[^a-z0-9]+", "_", zname.lower()).strip("_")
+            if not zslug:
+                continue
+            zeid = f"sensor.ble_area_zone_{zslug}"
+            ent = zone_sensors.get(zeid)
+            if ent is not None:
+                if ent._state != cnt:
+                    ent._state = cnt
+                    ent.async_write_ha_state()
+            else:
+                seen.add(zeid)
+                self.hass.states.async_set(zeid, str(cnt), {
+                    "friendly_name": f"{zname} people",
+                    "icon": "mdi:account-group",
+                    "zone": zname,
+                })
+                self._published.add(zeid)
+
+        for eid in list(self._published - seen):
+            self.hass.states.async_remove(eid)
+            self._published.discard(eid)

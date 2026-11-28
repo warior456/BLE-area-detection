@@ -1,0 +1,51 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "BLE Area Learning",
+        "description": "Set up map-free walk-based BLE area learning using your Bermuda receivers."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Already configured. Only a single instance is allowed."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "show_sidebar_panel": "Show sidebar panel"
+        }
+      }
+    }
+  },
+  "services": {
+    "zone_calibration_start": {
+      "name": "Start zone walk calibration",
+      "description": "Start recording BLE distance samples while walking around an area.",
+      "fields": {
+        "zone": {"name": "Zone", "description": "Area name to calibrate."},
+        "device": {"name": "Device", "description": "Tracked device slug (optional if person is provided)."},
+        "person": {"name": "Person", "description": "Person whose primary tracker is used."},
+        "floor": {"name": "Floor", "description": "Optional floor name (defaults to Default)."},
+        "append": {"name": "Append samples", "description": "Append to existing samples instead of replacing."}
+      }
+    },
+    "zone_calibration_stop": {
+      "name": "Stop zone walk calibration",
+      "description": "Stop recording and save the learned fingerprint for the area.",
+      "fields": {
+        "device": {"name": "Device", "description": "Tracked device slug."},
+        "person": {"name": "Person", "description": "Person whose primary tracker is recording."},
+        "zone": {"name": "Zone", "description": "Stop all active walks for this zone."}
+      }
+    },
+    "zone_calibration_clear": {
+      "name": "Clear zone calibration",
+      "description": "Remove learned fingerprint samples for an area.",
+      "fields": {
+        "zone": {"name": "Zone", "description": "Name of the zone to clear."}
+      }
+    }
+  }
+}

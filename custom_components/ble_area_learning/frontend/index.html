@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BLE Area Learning</title>
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --border: #334155;
+      --text: #f8fafc; --muted: #94a3b8; --primary: #3b82f6; --primary-fg: #fff;
+      --ok: #16a34a; --warn: #d97706; --bad: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 16px; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    .wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    h2 { margin: 0 0 12px; font-size: 16px; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    label.lbl { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 4px; }
+    select, input[type="text"] {
+      width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text); font-size: 14px;
+    }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .btn {
+      padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border);
+      background: transparent; color: var(--text); cursor: pointer; font-size: 13px; font-weight: 500;
+    }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
+    .btn-sm { padding: 4px 10px; font-size: 12px; }
+    .tag { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border); }
+    .tag.ok { background: rgba(22,163,74,0.2); border-color: var(--ok); }
+    .hint { font-size: 12px; color: var(--muted); }
+    .zrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+    .zrow:last-child { border-bottom: 0; }
+    .person-box { border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+    .person-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    .trow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 13px; }
+    .trow select { width: auto; max-width: 200px; padding: 4px 8px; font-size: 12px; }
+    .toast { position: fixed; bottom: 16px; right: 16px; background: #111827; border: 1px solid var(--border); padding: 10px 14px; border-radius: 8px; font-size: 13px; display: none; z-index: 99; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h2>Walk-Based Area Calibration</h2>
+      <div class="grid">
+        <div>
+          <label class="lbl">Area / Zone</label>
+          <select id="zoneSel"><option value="__custom__">Custom name…</option></select>
+          <input type="text" id="zoneInput" placeholder="e.g. Kitchen" style="margin-top:6px;">
+        </div>
+        <div>
+          <label class="lbl">Floor</label>
+          <select id="floorSel"><option value="Default">Default</option><option value="__custom__">Custom floor…</option></select>
+          <input type="text" id="floorInput" placeholder="Floor name" style="margin-top:6px; display:none;">
+        </div>
+        <div>
+          <label class="lbl">Tracked Device</label>
+          <div class="row" style="flex-wrap:nowrap;">
+            <select id="devSel" style="flex:1; min-width:0;"><option value="">-- Select device --</option></select>
+            <button type="button" id="renameBtn" class="btn">Rename</button>
+          </div>
+          <div id="renameRow" class="row" style="display:none; margin-top:6px;">
+            <input type="text" id="renameInput" placeholder="Friendly name" style="flex:1; min-width:0;">
+            <button type="button" id="renameSave" class="btn btn-primary btn-sm">Save</button>
+            <button type="button" id="renameCancel" class="btn btn-sm">Cancel</button>
+          </div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:12px;">
+        <label class="row" style="gap:6px; font-size:13px; cursor:pointer;">
+          <input type="checkbox" id="appendChk" checked> Append to existing samples
+        </label>
+        <button type="button" id="startBtn" class="btn btn-primary">Start Walk</button>
+        <button type="button" id="stopBtn" class="btn" disabled>Stop &amp; Save Walk</button>
+      </div>
+      <div id="walkStatus" class="hint" style="margin-top:10px;">Ready to record a walk.</div>
+    </div>
+
+    <div class="card">
+      <h2>Calibrated Areas &amp; Live Match</h2>
+      <div id="liveMatch" class="row" style="margin-bottom:10px;"></div>
+      <div id="zonesList" class="hint">No areas calibrated yet.</div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+        <h2 style="margin:0;">Persons</h2>
+        <button type="button" id="savePersonsBtn" class="btn btn-primary btn-sm">Save Persons</button>
+      </div>
+      <div id="personsList" class="hint">Loading…</div>
+    </div>
+
+    <div class="card">
+      <h2>Bermuda Devices</h2>
+      <div id="bermudaList" class="hint">Loading…</div>
+    </div>
+  </div>
+  <div id="toast" class="toast"></div>
+
+  <script>
+  document.addEventListener("DOMContentLoaded", () => {
+    let authToken = null;
+    let deadToken = null;
+    let authFails = 0;
+    let resolveToken = null;
+    const tokenReady = new Promise((r) => { resolveToken = r; });
+    const settleToken = () => { if (resolveToken) { resolveToken(); resolveToken = null; } };
+
+    let data = null;
+    let personsDraft = null;
+    let pollTimer = null;
+    let pollMs = 0;
+
+    window.addEventListener("message", (e) => {
+      if (e.origin !== window.location.origin) return;
+      if (e.data && e.data.type === "ble-area-auth" && e.data.token) {
+        const isNew = e.data.token !== authToken;
+        authToken = e.data.token;
+        if (isNew) {
+          deadToken = null;
+          authFails = 0;
+        }
+        settleToken();
+        if (isNew || !data) loadState();
+      }
+    });
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage("ble-area-ready", window.location.origin);
+    }
+
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.style.display = "none"; }, 2800);
+    }
+
+    async function api(opts = {}) {
+      if (!authToken) await tokenReady;
+      if (!authToken || (authToken === deadToken && authFails >= 2)) {
+        return new Response(null, { status: 503, statusText: "Waiting for fresh auth token" });
+      }
+      const headers = Object.assign({}, opts.headers || {});
+      headers["Authorization"] = "Bearer " + authToken;
+      const res = await fetch("/api/ble_area_learning/state", Object.assign({}, opts, { headers }));
+      if (res.status === 401 || res.status === 403) {
+        authFails += 1;
+        deadToken = authToken;
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; pollMs = 0; }
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage("ble-area-ready", window.location.origin);
+        }
+      } else {
+        authFails = 0;
+        deadToken = null;
+      }
+      return res;
+    }
+
+    function esc(v) {
+      return String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function syncSelect(sel, html, key, preferred) {
+      if (!sel || document.activeElement === sel || sel.dataset.optKey === key) return;
+      const prev = sel.value;
+      sel.innerHTML = html;
+      sel.dataset.optKey = key;
+      if (prev && [...sel.options].some((o) => o.value === prev)) sel.value = prev;
+      else if (preferred && [...sel.options].some((o) => o.value === preferred)) sel.value = preferred;
+    }
+
+    function schedulePoll(activeWalk) {
+      const want = activeWalk ? 750 : 5000;
+      if (pollTimer && pollMs === want) return;
+      if (pollTimer) clearInterval(pollTimer);
+      pollMs = want;
+      pollTimer = setInterval(loadState, want);
+    }
+
+    async function loadState() {
+      try {
+        const res = await api();
+        if (!res.ok) return;
+        data = await res.json();
+        if (!personsDraft) personsDraft = JSON.parse(JSON.stringify(data.persons.configured || {}));
+        render();
+        schedulePoll(Boolean((data.sessions || []).length));
+      } catch (_e) {
+        // wait for next poll or fresh token
+      }
+    }
+
+    async function postAction(payload) {
+      const res = await api({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        toast(await res.text());
+        return null;
+      }
+      data = await res.json();
+      render();
+      schedulePoll(Boolean((data.sessions || []).length));
+      return data;
+    }
+
+    function render() {
+      if (!data) return;
+      const zSel = document.getElementById("zoneSel");
+      const zChoices = data.zone_choices || [];
+      const zHtml = zChoices.map((c) => `<option value="${esc(c.name)}">${esc(c.name)} (${c.source === "calibrated" ? "calibrated" : "HA area"})</option>`).join("")
+        + '<option value="__custom__">Custom name…</option>';
+      syncSelect(zSel, zHtml, zChoices.map((c) => `${c.name}:${c.source}`).join("|"), zChoices[0] ? zChoices[0].name : "__custom__");
+      document.getElementById("zoneInput").style.display = zSel.value === "__custom__" ? "" : "none";
+
+      const fSel = document.getElementById("floorSel");
+      const floors = data.floors || ["Default"];
+      const fHtml = floors.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join("") + '<option value="__custom__">Custom floor…</option>';
+      syncSelect(fSel, fHtml, floors.join("|"), floors[0]);
+      document.getElementById("floorInput").style.display = fSel.value === "__custom__" ? "" : "none";
+
+      const dSel = document.getElementById("devSel");
+      const devs = data.devices || [];
+      const aliases = data.device_aliases || {};
+      const labelOf = (d) => aliases[d] || d;
+      const liveMap = data.live || {};
+      const dHtml = '<option value="">-- Select device --</option>' + devs.map((d) => {
+        const n = liveMap[d] && liveMap[d].distances ? Object.keys(liveMap[d].distances).length : 0;
+        return `<option value="${esc(d)}">${esc(labelOf(d))} (${n > 0 ? n + " receivers" : "no live signal"})</option>`;
+      }).join("");
+      const dKey = devs.map((d) => `${d}:${labelOf(d)}:${liveMap[d] ? Object.keys(liveMap[d].distances || {}).length : 0}`).join("|");
+      syncSelect(dSel, dHtml, dKey, devs[0] || "");
+
+      const sess = (data.sessions || []).find((s) => s.device === dSel.value) || (data.sessions || [])[0] || null;
+      document.getElementById("startBtn").disabled = Boolean(sess);
+      document.getElementById("stopBtn").disabled = !sess;
+      const ws = document.getElementById("walkStatus");
+      if (sess) {
+        const dt = Object.entries(sess.last_distances || {}).map(([r, v]) => `${r}: ${Number(v).toFixed(1)}m`).join(", ");
+        ws.innerHTML = `<b>Recording "${esc(sess.zone)}"</b> (${esc(labelOf(sess.device))}) — ${sess.sample_count} samples · ${sess.receivers_seen} receivers · ${sess.elapsed_s}s`
+          + (dt ? `<br>${esc(dt)}` : "");
+      } else {
+        ws.textContent = "Ready to record a walk.";
+      }
+
+      document.getElementById("liveMatch").innerHTML = Object.entries(liveMap).map(([d, info]) => {
+        const m = info.match;
+        const txt = m ? `${esc(m.zone)} (${Math.round((m.confidence || 0) * 100)}%)` : "uncalibrated";
+        return `<span class="tag">${esc(labelOf(d))}: <b>${txt}</b></span>`;
+      }).join("");
+
+      const zl = document.getElementById("zonesList");
+      const zones = data.zones || [];
+      zl.innerHTML = zones.length ? zones.map((z) => {
+        const q = z.quality || {};
+        return `<div class="zrow">
+          <div><b>${esc(z.name)}</b> <span class="hint">(${esc(z.floor)})</span><br>
+          <span class="hint">${q.samples || 0} samples · ${q.receivers || 0} receivers · quality: <b>${esc(q.rating || "poor")}</b> (${Math.round((q.accuracy || 0) * 100)}%)</span></div>
+          <button type="button" class="btn btn-sm" data-clear="${esc(z.name)}">Clear</button>
+        </div>`;
+      }).join("") : '<span class="hint">No areas calibrated yet.</span>';
+
+      renderPersons();
+      renderBermuda();
+    }
+
+    function renderBermuda() {
+      const host = document.getElementById("bermudaList");
+      const devs = (data && data.bermuda_devices) || [];
+      if (!devs.length) {
+        host.innerHTML = '<span class="hint">No Bermuda devices found.</span>';
+        return;
+      }
+      host.innerHTML = devs.map((d) => {
+        const badge = `<span class="tag${d.on === d.total ? " ok" : ""}">${d.on} / ${d.total} on</span>`;
+        const btn = d.off_integration > 0
+          ? `<button type="button" class="btn btn-primary btn-sm" data-enable-bermuda="${esc(d.device_id)}">Enable ${d.off_integration}</button>`
+          : "";
+        return `<div class="zrow">
+          <div><b>${esc(d.name)}</b></div>
+          <div class="row">${badge}${btn}</div>
+        </div>`;
+      }).join("");
+    }
+
+    function renderPersons() {
+      const host = document.getElementById("personsList");
+      if (!data || !data.persons) return;
+      if (host.contains(document.activeElement) && document.activeElement.tagName === "SELECT") return;
+      const pInfo = data.persons;
+      const devs = data.devices || [];
+      const aliases = data.device_aliases || {};
+      const labelOf = (d) => aliases[d] || d;
+      const statuses = pInfo.status || {};
+
+      host.innerHTML = (pInfo.people || []).map((person) => {
+        const pid = person.entity_id;
+        const cfg = personsDraft[pid] || { trackers: [] };
+        const st = statuses[pid] || {};
+        const used = new Set((cfg.trackers || []).map((t) => t.key));
+        const rows = (cfg.trackers || []).map((t, i) => {
+          const ts = (st.trackers || {})[t.key] || "—";
+          const kindOpts = (pInfo.kinds || []).map((k) => `<option value="${k}"${k === t.kind ? " selected" : ""}>${k}</option>`).join("");
+          const chgOpts = '<option value="">no charging sensor</option>' + (pInfo.charging || []).map((c) => `<option value="${esc(c)}"${c === t.charging ? " selected" : ""}>${esc(c)}</option>`).join("");
+          return `<div class="trow" data-pid="${esc(pid)}" data-idx="${i}">
+            <span>#${i + 1}</span>
+            <b style="flex:1; min-width:120px;">${esc(labelOf(t.key))}</b>
+            <select data-act="kind">${kindOpts}</select>
+            <select data-act="charging">${chgOpts}</select>
+            <span class="tag${ts === "active" ? " ok" : ""}">${esc(ts)}</span>
+            <button type="button" class="btn btn-sm" data-act="rm">✕</button>
+          </div>`;
+        }).join("");
+        const addOpts = '<option value="">+ Add tracker…</option>' + devs.filter((d) => !used.has(d)).map((d) => `<option value="${esc(d)}">${esc(labelOf(d))}</option>`).join("");
+        return `<div class="person-box" data-pid="${esc(pid)}">
+          <div class="person-head">
+            <div><b>${esc(person.name)}</b> <span class="hint">${esc(pid)}</span></div>
+            <span class="tag">${st.zone ? "📍 " + esc(st.zone) : "—"}</span>
+          </div>
+          ${rows || '<div class="hint" style="margin-bottom:6px;">No trackers linked.</div>'}
+          <select data-act="add" style="max-width:260px; margin-top:6px;">${addOpts}</select>
+        </div>`;
+      }).join("");
+    }
+
+    document.getElementById("zoneSel").addEventListener("change", (e) => {
+      document.getElementById("zoneInput").style.display = e.target.value === "__custom__" ? "" : "none";
+    });
+    document.getElementById("floorSel").addEventListener("change", (e) => {
+      document.getElementById("floorInput").style.display = e.target.value === "__custom__" ? "" : "none";
+    });
+    document.getElementById("renameBtn").addEventListener("click", () => {
+      const dev = document.getElementById("devSel").value;
+      if (!dev) return toast("Select a device first.");
+      const row = document.getElementById("renameRow");
+      const inp = document.getElementById("renameInput");
+      row.style.display = row.style.display === "flex" ? "none" : "flex";
+      if (row.style.display === "flex") {
+        inp.value = (data && data.device_aliases && data.device_aliases[dev]) || "";
+        inp.focus();
+      }
+    });
+    document.getElementById("renameCancel").addEventListener("click", () => {
+      document.getElementById("renameRow").style.display = "none";
+    });
+    document.getElementById("renameSave").addEventListener("click", async () => {
+      const dev = document.getElementById("devSel").value;
+      const alias = document.getElementById("renameInput").value.trim();
+      if (!dev) return;
+      document.getElementById("renameRow").style.display = "none";
+      if (await postAction({ action: "rename_device", device: dev, alias })) {
+        toast(alias ? `Renamed to "${alias}"` : "Alias cleared.");
+      }
+    });
+
+    document.getElementById("startBtn").addEventListener("click", async () => {
+      const zs = document.getElementById("zoneSel").value;
+      const zone = (zs === "__custom__" ? document.getElementById("zoneInput").value : zs).trim();
+      const fs = document.getElementById("floorSel").value;
+      const floor = (fs === "__custom__" ? document.getElementById("floorInput").value : fs).trim() || "Default";
+      const device = document.getElementById("devSel").value;
+      const append = document.getElementById("appendChk").checked;
+      if (!zone || !device) return toast("Select an area and a device.");
+      await postAction({ action: "start", zone, floor, device, append });
+    });
+    document.getElementById("stopBtn").addEventListener("click", async () => {
+      const device = document.getElementById("devSel").value || ((data && data.sessions && data.sessions[0]) ? data.sessions[0].device : "");
+      if (!device) return;
+      if (await postAction({ action: "stop", device })) toast("Walk saved.");
+    });
+    document.getElementById("zonesList").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-clear]");
+      if (btn) await postAction({ action: "clear", zone: btn.dataset.clear });
+    });
+
+    document.getElementById("personsList").addEventListener("change", (e) => {
+      const box = e.target.closest("[data-pid]");
+      if (!box) return;
+      const pid = box.dataset.pid;
+      const act = e.target.dataset.act;
+      if (!personsDraft[pid]) personsDraft[pid] = { trackers: [] };
+      if (act === "add" && e.target.value) {
+        personsDraft[pid].trackers.push({ key: e.target.value, kind: "phone", charging: null });
+        renderPersons();
+      } else if (act === "kind" || act === "charging") {
+        const idx = Number(e.target.closest("[data-idx]").dataset.idx);
+        personsDraft[pid].trackers[idx][act] = e.target.value || null;
+      }
+    });
+    document.getElementById("personsList").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-act='rm']");
+      if (!btn) return;
+      const pid = btn.closest("[data-pid]").dataset.pid;
+      const idx = Number(btn.closest("[data-idx]").dataset.idx);
+      personsDraft[pid].trackers.splice(idx, 1);
+      renderPersons();
+      renderBermuda();
+    }
+
+    function renderBermuda() {
+      const host = document.getElementById("bermudaList");
+      const devs = (data && data.bermuda_devices) || [];
+      if (!devs.length) {
+        host.innerHTML = '<span class="hint">No Bermuda devices found.</span>';
+        return;
+      }
+      host.innerHTML = devs.map((d) => {
+        const badge = `<span class="tag${d.on === d.total ? " ok" : ""}">${d.on} / ${d.total} on</span>`;
+        const btn = d.off_integration > 0
+          ? `<button type="button" class="btn btn-primary btn-sm" data-enable-bermuda="${esc(d.device_id)}">Enable ${d.off_integration}</button>`
+          : "";
+        return `<div class="zrow">
+          <div><b>${esc(d.name)}</b></div>
+          <div class="row">${badge}${btn}</div>
+        </div>`;
+      }).join("");
+    });
+    document.getElementById("savePersonsBtn").addEventListener("click", async () => {
+      if (await postAction({ action: "save_persons", persons: personsDraft })) {
+        toast("Persons saved.");
+      }
+    });
+    document.getElementById("bermudaList").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-enable-bermuda]");
+      if (!btn) return;
+      const res = await postAction({ action: "enable_bermuda", device_id: btn.dataset.enableBermuda });
+      if (res) toast(`Enabled ${res.enabled || 0} sensors.`);
+    });
+  });
+  </script>
+</body>
+</html>

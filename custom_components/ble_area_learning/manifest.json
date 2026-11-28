@@ -1,0 +1,17 @@
+{
+  "domain": "ble_area_learning",
+  "name": "BLE Area Learning",
+  "after_dependencies": ["bermuda"],
+  "codeowners": ["@warior456"],
+  "config_flow": true,
+  "dependencies": ["http", "panel_custom"],
+  "documentation": "https://github.com/warior456/BLE-area-detection",
+  "integration_type": "device",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/warior456/BLE-area-detection/issues",
+  "requirements": [
+    "numpy>=2.0.0",
+    "scipy>=1.16.0"
+  ],
+  "version": "0.1.0"
+}

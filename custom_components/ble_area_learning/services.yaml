@@ -1,0 +1,51 @@
+zone_calibration_start:
+  fields:
+    zone:
+      required: true
+      example: Kitchen
+      selector:
+        text:
+    device:
+      required: false
+      selector:
+        text:
+    person:
+      required: false
+      selector:
+        entity:
+          domain: person
+    floor:
+      required: false
+      example: Ground floor
+      selector:
+        text:
+    append:
+      required: false
+      default: true
+      selector:
+        boolean:
+
+zone_calibration_stop:
+  fields:
+    device:
+      required: false
+      selector:
+        text:
+    person:
+      required: false
+      selector:
+        entity:
+          domain: person
+    zone:
+      required: false
+      example: Kitchen
+      selector:
+        text:
+
+zone_calibration_clear:
+  fields:
+    zone:
+      required: true
+      example: Kitchen
+      selector:
+        text:
