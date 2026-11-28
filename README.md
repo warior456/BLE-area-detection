@@ -84,11 +84,4 @@ Live room detection continues working normally with zero `distance_to` history w
 
 ---
 
-## Development & Testing
 
-```bash
-pip install -r requirements_test.txt
-python -m py_compile custom_components/ble_area_learning/*.py
-pytest tests/ -q
-node --check custom_components/ble_area_learning/frontend/ble-area-panel.js
-```
