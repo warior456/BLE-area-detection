@@ -102,7 +102,7 @@
     <div class="card">
       <div class="row" style="justify-content:space-between; margin-bottom:10px;">
         <h2 style="margin:0;">Persons</h2>
-        <button type="button" id="savePersonsBtn" class="btn btn-primary btn-sm">Save Persons</button>
+        <button type="button" id="savePersonsBtn" class="btn btn-primary btn-sm" disabled>Save Persons</button>
       </div>
       <div id="personsList" class="hint">Loading…</div>
     </div>
@@ -145,6 +145,10 @@
     });
     if (window.parent && window.parent !== window) {
       window.parent.postMessage("ble-area-ready", window.location.origin);
+      const authPing = setInterval(() => {
+        if (authToken) { clearInterval(authPing); return; }
+        window.parent.postMessage("ble-area-ready", window.location.origin);
+      }, 1000);
     }
 
     function toast(msg) {
@@ -190,8 +194,15 @@
       else if (preferred && [...sel.options].some((o) => o.value === preferred)) sel.value = preferred;
     }
 
-    function schedulePoll(activeWalk) {
-      const want = activeWalk ? 750 : 5000;
+    function showLoadError(msg) {
+      if (data) return;
+      const html = `<span class="hint">${esc(msg)}</span>`;
+      document.getElementById("personsList").innerHTML = html;
+      document.getElementById("bermudaList").innerHTML = html;
+    }
+
+    function schedulePoll(activeWalk, hasError = false) {
+      const want = hasError ? 3000 : (activeWalk ? 750 : 5000);
       if (pollTimer && pollMs === want) return;
       if (pollTimer) clearInterval(pollTimer);
       pollMs = want;
@@ -201,13 +212,19 @@
     async function loadState() {
       try {
         const res = await api();
-        if (!res.ok) return;
+        if (!res.ok) {
+          showLoadError(`Waiting for Home Assistant (${res.status})… retrying`);
+          schedulePoll(false, true);
+          return;
+        }
         data = await res.json();
-        if (!personsDraft) personsDraft = JSON.parse(JSON.stringify(data.persons.configured || {}));
+        if (!personsDraft) personsDraft = JSON.parse(JSON.stringify((data.persons && data.persons.configured) || {}));
+        document.getElementById("savePersonsBtn").disabled = false;
         render();
         schedulePoll(Boolean((data.sessions || []).length));
-      } catch (_e) {
-        // wait for next poll or fresh token
+      } catch (e) {
+        showLoadError(`Connection error (${e && e.message ? e.message : "offline"})… retrying`);
+        schedulePoll(false, true);
       }
     }
 
@@ -471,6 +488,7 @@
       }).join("");
     });
     document.getElementById("savePersonsBtn").addEventListener("click", async () => {
+      if (!personsDraft) { toast("Still loading, please wait…"); return; }
       if (await postAction({ action: "save_persons", persons: personsDraft })) {
         toast("Persons saved.");
       }

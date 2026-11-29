@@ -32,6 +32,7 @@ class BleAreaPanel extends HTMLElement {
     const iframe = document.createElement("iframe");
     iframe.src = "/ble_area_detection/index.html";
     iframe.title = "BLE Area Detection";
+    iframe.addEventListener("load", () => this._pushToken(true));
     iframe.style.border = "0";
     iframe.style.width = "100%";
     iframe.style.height = "100%";

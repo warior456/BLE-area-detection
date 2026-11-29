@@ -316,6 +316,9 @@ class BleAreaAPI(HomeAssistantView):
             data = copy.deepcopy(get_data(hass))
             data["persons"] = persons_in
             await save_data(hass, data)
+            persons_rt: PersonTracker | None = bucket.get("persons")
+            if persons_rt:
+                persons_rt.tick(time.time())
             return web.json_response(_state_payload(hass))
 
         if action == "enable_bermuda":
