@@ -1,0 +1,78 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate changelog
+        id: changelog
+        shell: python
+        run: |
+          import re
+          import subprocess
+
+          tag = "${{ github.ref_name }}"
+          prev = subprocess.run(
+              ["git", "describe", "--tags", "--abbrev=0", "--match", "v*", f"{tag}^"],
+              capture_output=True, text=True
+          )
+          rev_range = f"{prev.stdout.strip()}..{tag}" if prev.returncode == 0 and prev.stdout.strip() else tag
+          out = subprocess.check_output(
+              ["git", "log", rev_range, "--no-merges", "--pretty=format:%h\t%s"],
+              text=True
+          )
+
+          features, fixes, additions = [], [], []
+          for line in out.splitlines():
+              if "\t" not in line:
+                  continue
+              sha, subj = line.split("\t", 1)
+              m = re.match(r"^([a-zA-Z]+)(?:\([^)]*\))?:\s*(.+)$", subj.strip())
+              kind = m.group(1).lower() if m else ""
+              msg = m.group(2) if m else subj.strip()
+              entry = f"- {msg} ({sha})"
+              if kind == "feat":
+                  features.append(entry)
+              elif kind == "fix":
+                  fixes.append(entry)
+              else:
+                  label = f"**{kind}:** " if kind else ""
+                  additions.append(f"- {label}{msg} ({sha})")
+
+          sections = []
+          if features:
+              sections.append("### Features\n" + "\n".join(features))
+          if fixes:
+              sections.append("### Fixes\n" + "\n".join(fixes))
+          if additions:
+              sections.append("### Additions & Other Changes\n" + "\n".join(additions))
+          if not sections:
+              sections.append("Initial release.")
+
+          with open("release_notes.md", "w", encoding="utf-8") as f:
+              f.write("\n\n".join(sections) + "\n")
+
+      - name: Package integration archive
+        run: |
+          mkdir -p dist
+          tar -czf dist/ble_area_detection.tar.gz -C custom_components ble_area_detection
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }}
+          body_path: release_notes.md
+          files: dist/ble_area_detection.tar.gz
