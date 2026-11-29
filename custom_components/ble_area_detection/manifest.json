@@ -2,6 +2,7 @@
   "domain": "ble_area_detection",
   "name": "BLE Area Detection",
   "after_dependencies": ["bermuda"],
+  "categories": ["presence_location"],
   "codeowners": ["@warior456"],
   "config_flow": true,
   "dependencies": ["http", "panel_custom"],
