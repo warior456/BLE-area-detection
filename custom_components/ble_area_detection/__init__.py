@@ -37,15 +37,20 @@ FRONTEND_DIR = Path(__file__).parent / "frontend"
 
 
 def _bermuda_distance_sensor_ids(hass) -> list[str]:
+    bucket = hass.data.get(DOMAIN)
+    cached = bucket.get("bermuda_sensor_ids") if isinstance(bucket, dict) else None
+    if cached is not None:
+        return cached
     ent_reg = er.async_get(hass)
-    ids = []
-    for st in hass.states.async_all("sensor"):
-        eid = st.entity_id
-        if "_distance_to_" not in eid:
-            continue
-        entry = ent_reg.async_get(eid)
-        if entry is not None and entry.platform == "bermuda":
-            ids.append(eid)
+    ids = [
+        entry.entity_id
+        for entry in ent_reg.entities.values()
+        if entry.platform == "bermuda"
+        and "_distance_to_" in entry.entity_id
+        and not entry.disabled_by
+    ]
+    if isinstance(bucket, dict):
+        bucket["bermuda_sensor_ids"] = ids
     return ids
 
 
@@ -78,6 +83,8 @@ def _update_sensor_state(hass, cache_key: str, state: str, attrs: dict | None = 
     sensors = hass.data.get(DOMAIN, {}).get("sensors") or {}
     ent = sensors.get(cache_key)
     if ent is None:
+        return
+    if ent._state == state and (attrs is None or ent._attrs == attrs):
         return
     ent._state = state
     if attrs is not None:
@@ -326,6 +333,7 @@ class BleAreaAPI(HomeAssistantView):
             if not dev_id:
                 return web.Response(status=400, text="device_id is required")
             enabled = enable_bermuda_device(hass, dev_id)
+            bucket.pop("bermuda_sensor_ids", None)
             return web.json_response({"enabled": enabled, **_state_payload(hass)})
 
         return web.Response(status=400, text=f"Unknown action: {action}")
@@ -463,6 +471,18 @@ async def async_setup_entry(hass: HomeAssistant, entry) -> bool:
         old_unsub()
     bucket["_auto_dist_unsub"] = setup_auto_enable(hass)
 
+    old_cache_unsub = bucket.pop("_sensor_cache_unsub", None)
+    if old_cache_unsub:
+        old_cache_unsub()
+
+    def _invalidate_sensor_cache(event):
+        eid = str((event.data or {}).get("entity_id") or "")
+        old_eid = str((event.data or {}).get("old_entity_id") or "")
+        if "_distance_to_" in eid or "_distance_to_" in old_eid:
+            bucket.pop("bermuda_sensor_ids", None)
+
+    bucket["_sensor_cache_unsub"] = hass.bus.async_listen("entity_registry_updated", _invalidate_sensor_cache)
+
     _register_services(hass)
     return True
 
@@ -475,7 +495,7 @@ async def async_unload_entry(hass: HomeAssistant, entry) -> bool:
     persons = bucket.pop("persons", None)
     if persons:
         persons.stop()
-    for k in ("_sensor_unsub", "_auto_dist_unsub"):
+    for k in ("_sensor_unsub", "_auto_dist_unsub", "_sensor_cache_unsub"):
         unsub = bucket.pop(k, None)
         if unsub:
             unsub()
