@@ -20,6 +20,7 @@ for mod_name in (
     "homeassistant.util",
     "homeassistant.util.unit_conversion",
     "homeassistant.helpers",
+    "homeassistant.helpers.config_validation",
     "homeassistant.helpers.storage",
     "homeassistant.helpers.entity",
     "homeassistant.helpers.area_registry",
@@ -47,6 +48,7 @@ sys.modules["homeassistant.components.frontend"].async_remove_panel = lambda *a,
 sys.modules["homeassistant.core"].HomeAssistant = object
 sys.modules["homeassistant.core"].callback = lambda f: f
 sys.modules["homeassistant.util"].slugify = lambda s: str(s).lower().replace(" ", "_")
+sys.modules["homeassistant.helpers.config_validation"].config_entry_only_config_schema = lambda d: (lambda c: c)
 sys.modules["homeassistant.helpers.storage"].Store = object
 sys.modules["homeassistant.helpers.entity"].DeviceInfo = dict
 sys.modules["homeassistant.components.sensor"].SensorEntity = object

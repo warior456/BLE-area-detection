@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "BLE Area Detection",
-        "description": "Set up map-free walk-based BLE area detection. Requires Bermuda BLE Trilateration (https://github.com/agittins/bermuda) to provide receiver distance sensors."
+        "description": "Set up map-free walk-based BLE area detection. Requires Bermuda BLE Trilateration to provide receiver distance sensors."
       }
     },
     "abort": {
