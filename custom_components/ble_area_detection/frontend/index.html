@@ -462,30 +462,6 @@
       const idx = Number(btn.closest("[data-idx]").dataset.idx);
       personsDraft[pid].trackers.splice(idx, 1);
       renderPersons();
-      renderBermuda();
-    }
-
-    function renderBermuda() {
-      const host = document.getElementById("bermudaList");
-      if (data && data.bermuda_installed === false) {
-        host.innerHTML = '<span class="hint">Bermuda is not installed. <a href="https://github.com/agittins/bermuda#installation" target="_blank" rel="noopener noreferrer" style="color:#93c5fd;">Install Bermuda →</a></span>';
-        return;
-      }
-      const devs = (data && data.bermuda_devices) || [];
-      if (!devs.length) {
-        host.innerHTML = '<span class="hint">No Bermuda devices found.</span>';
-        return;
-      }
-      host.innerHTML = devs.map((d) => {
-        const badge = `<span class="tag${d.on === d.total ? " ok" : ""}">${d.on} / ${d.total} on</span>`;
-        const btn = d.off_integration > 0
-          ? `<button type="button" class="btn btn-primary btn-sm" data-enable-bermuda="${esc(d.device_id)}">Enable ${d.off_integration}</button>`
-          : "";
-        return `<div class="zrow">
-          <div><b>${esc(d.name)}</b></div>
-          <div class="row">${badge}${btn}</div>
-        </div>`;
-      }).join("");
     });
     document.getElementById("savePersonsBtn").addEventListener("click", async () => {
       if (!personsDraft) { toast("Still loading, please wait…"); return; }
