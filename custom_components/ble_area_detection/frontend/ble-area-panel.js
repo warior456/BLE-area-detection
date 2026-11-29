@@ -30,8 +30,8 @@ class BleAreaPanel extends HTMLElement {
     this.style.minHeight = "calc(100vh - var(--header-height, 56px))";
 
     const iframe = document.createElement("iframe");
-    iframe.src = "/ble_area_learning/index.html";
-    iframe.title = "BLE Area Learning";
+    iframe.src = "/ble_area_detection/index.html";
+    iframe.title = "BLE Area Detection";
     iframe.style.border = "0";
     iframe.style.width = "100%";
     iframe.style.height = "100%";

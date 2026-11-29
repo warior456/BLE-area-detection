@@ -1,4 +1,4 @@
-"""Config flow for BLE Area Learning."""
+"""Config flow for BLE Area Detection."""
 from __future__ import annotations
 
 from homeassistant import config_entries
@@ -9,14 +9,14 @@ from .const import DOMAIN, OPTION_SHOW_SIDEBAR_PANEL
 
 
 class BleAreaLearningConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for BLE Area Learning."""
+    """Handle a config flow for BLE Area Detection."""
 
     VERSION = 1
 
     async def async_step_user(self, user_input=None):
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
-        return self.async_create_entry(title="BLE Area Learning", data={})
+        return self.async_create_entry(title="BLE Area Detection", data={})
 
     @staticmethod
     @callback
@@ -25,7 +25,7 @@ class BleAreaLearningConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class BleAreaLearningOptionsFlow(config_entries.OptionsFlow):
-    """Handle options for BLE Area Learning."""
+    """Handle options for BLE Area Detection."""
 
     def __init__(self, config_entry):
         self._config_entry = config_entry

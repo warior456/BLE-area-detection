@@ -1,4 +1,4 @@
-"""Persistent storage for BLE Area Learning."""
+"""Persistent storage for BLE Area Detection."""
 from __future__ import annotations
 
 import copy
@@ -12,7 +12,7 @@ from .const import DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 STORAGE_VERSION = 1
-STORAGE_KEY = "ble_area_learning_data"
+STORAGE_KEY = "ble_area_detection_data"
 
 DEFAULT_TRACKING = {
     "dwell_s": 10,

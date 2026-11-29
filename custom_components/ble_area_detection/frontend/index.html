@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>BLE Area Learning</title>
+  <title>BLE Area Detection</title>
   <style>
     :root {
       --bg: #0f172a; --card: #1e293b; --border: #334155;
@@ -47,7 +47,7 @@
 <body>
   <div class="wrap">
     <div id="bermudaWarn" class="warn-box" style="display:none;">
-      <strong>Bermuda BLE Trilateration is not installed.</strong> BLE Area Learning requires Bermuda to read Bluetooth distances from your ESPHome proxies.
+      <strong>Bermuda BLE Trilateration is not installed.</strong> BLE Area Detection requires Bermuda to read Bluetooth distances from your ESPHome proxies.
       <a href="https://github.com/agittins/bermuda#installation" target="_blank" rel="noopener noreferrer">Install Bermuda →</a>
     </div>
     <div class="card">
@@ -162,7 +162,7 @@
       }
       const headers = Object.assign({}, opts.headers || {});
       headers["Authorization"] = "Bearer " + authToken;
-      const res = await fetch("/api/ble_area_learning/state", Object.assign({}, opts, { headers }));
+      const res = await fetch("/api/ble_area_detection/state", Object.assign({}, opts, { headers }));
       if (res.status === 401 || res.status === 403) {
         authFails += 1;
         deadToken = authToken;

@@ -1,4 +1,4 @@
-"""BLE Area Learning: map-free walk-calibrated BLE room/area tracking."""
+"""BLE Area Detection: map-free walk-calibrated BLE room/area tracking."""
 from __future__ import annotations
 
 import asyncio

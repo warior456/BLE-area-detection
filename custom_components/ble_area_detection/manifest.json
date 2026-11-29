@@ -1,6 +1,6 @@
 {
-  "domain": "ble_area_learning",
-  "name": "BLE Area Learning",
+  "domain": "ble_area_detection",
+  "name": "BLE Area Detection",
   "after_dependencies": ["bermuda"],
   "codeowners": ["@warior456"],
   "config_flow": true,

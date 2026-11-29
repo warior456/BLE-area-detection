@@ -1,4 +1,4 @@
-"""Tests for the standalone ble_area_learning integration."""
+"""Tests for the standalone ble_area_detection integration."""
 import sys
 import time
 import types
@@ -51,9 +51,9 @@ sys.modules["homeassistant.helpers.storage"].Store = object
 sys.modules["homeassistant.helpers.entity"].DeviceInfo = dict
 sys.modules["homeassistant.components.sensor"].SensorEntity = object
 
-from ble_area_learning import fingerprinting as fp  # noqa: E402
-from ble_area_learning.persons import PersonTracker  # noqa: E402
-from ble_area_learning.sensor import entity_target  # noqa: E402
+from ble_area_detection import fingerprinting as fp  # noqa: E402
+from ble_area_detection.persons import PersonTracker  # noqa: E402
+from ble_area_detection.sensor import entity_target  # noqa: E402
 
 
 def test_mlp_classification_and_pocket_invariance():
@@ -115,7 +115,7 @@ def test_entity_target_and_person_tracker_with_alias():
     hass = SimpleNamespace(
         states=_States(),
         bus=SimpleNamespace(async_fire=lambda *a, **k: None),
-        data={"ble_area_learning": {
+        data={"ble_area_detection": {
             "data": {
                 "zones": {"Bureau": {"samples": []}},
                 "device_aliases": {"bermuda_123": "Gsm matteo"},

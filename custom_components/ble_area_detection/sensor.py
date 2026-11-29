@@ -1,4 +1,4 @@
-"""Sensors for BLE Area Learning (clean has_entity_name + Bermuda device names)."""
+"""Sensors for BLE Area Detection (clean has_entity_name + Bermuda device names)."""
 from __future__ import annotations
 
 import logging
@@ -157,7 +157,7 @@ class BleAreaSensor(SensorEntity):
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, device_key)},
             name=alias or device_key,
-            manufacturer="BLE Area Learning",
+            manufacturer="BLE Area Detection",
             model="Walk-Calibrated BLE Area",
             **(via_device or {}),
         )

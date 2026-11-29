@@ -1,8 +1,8 @@
-# BLE Area Learning
+# BLE Area Detection
 
 Room-level Bluetooth presence for Home Assistant — **no floor plan required**.
 
-Instead of drawing rooms on a map or placing receivers on coordinates, you simply walk around each room for ~20–30 seconds with your phone or smartwatch. **BLE Area Learning** learns the Bluetooth signal fingerprint of each room from your [Bermuda](https://github.com/agittins/bermuda) receivers and tells Home Assistant which room each device and person is in.
+Instead of drawing rooms on a map or placing receivers on coordinates, you simply walk around each room for ~20–30 seconds with your phone or smartwatch. **BLE Area Detection** learns the Bluetooth signal fingerprint of each room from your [Bermuda](https://github.com/agittins/bermuda) receivers and tells Home Assistant which room each device and person is in.
 
 ---
 
@@ -18,14 +18,14 @@ Instead of drawing rooms on a map or placing receivers on coordinates, you simpl
 ### Option 1: HACS (Recommended)
 1. Open **HACS → Integrations → ⋮ → Custom repositories**.
 2. Add `https://github.com/warior456/BLE-area-detection` with category **Integration**.
-3. Search for **BLE Area Learning**, download it, and **restart Home Assistant**.
+3. Search for **BLE Area Detection**, download it, and **restart Home Assistant**.
 
 ### Option 2: Manual
-1. Copy `custom_components/ble_area_learning` into your Home Assistant `/config/custom_components/` folder.
+1. Copy `custom_components/ble_area_detection` into your Home Assistant `/config/custom_components/` folder.
 2. **Restart Home Assistant**.
 
 ### Add the Integration
-Go to **Settings → Devices & services → Add integration**, search for **BLE Area Learning**, and click **Submit** (you can click **Skip and finish** on the area-assignment popup since phones and watches move between rooms).
+Go to **Settings → Devices & services → Add integration**, search for **BLE Area Detection**, and click **Submit** (you can click **Skip and finish** on the area-assignment popup since phones and watches move between rooms).
 
 ---
 
@@ -61,7 +61,7 @@ For each calibrated room:
 
 ## Recommended: Prevent Recorder Database Bloat
 
-Enabling Bermuda's per-receiver `Distance to …` sensors lets BLE Area Learning read live distances, but Home Assistant's Recorder will otherwise save thousands of distance updates per hour to disk.
+Enabling Bermuda's per-receiver `Distance to …` sensors lets BLE Area Detection read live distances, but Home Assistant's Recorder will otherwise save thousands of distance updates per hour to disk.
 
 Add this to `/config/configuration.yaml` and restart Home Assistant:
 
@@ -78,9 +78,9 @@ Live room detection continues working normally with zero `distance_to` history w
 
 ## Services (For Automations)
 
-- `ble_area_learning.zone_calibration_start` — Start recording a walk (`zone`, `device` or `person`, `floor`, `append`).
-- `ble_area_learning.zone_calibration_stop` — Stop recording and save samples (`device`, `person`, or `zone`).
-- `ble_area_learning.zone_calibration_clear` — Delete learned samples for a room (`zone`).
+- `ble_area_detection.zone_calibration_start` — Start recording a walk (`zone`, `device` or `person`, `floor`, `append`).
+- `ble_area_detection.zone_calibration_stop` — Stop recording and save samples (`device`, `person`, or `zone`).
+- `ble_area_detection.zone_calibration_clear` — Delete learned samples for a room (`zone`).
 
 ---
 
