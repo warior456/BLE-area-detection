@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "BLE Area Learning",
-        "description": "Set up map-free walk-based BLE area learning using your Bermuda receivers."
+        "description": "Set up map-free walk-based BLE area learning. Requires Bermuda BLE Trilateration (https://github.com/agittins/bermuda) to provide receiver distance sensors."
       }
     },
     "abort": {

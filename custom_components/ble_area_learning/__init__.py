@@ -107,6 +107,7 @@ async def _stop_walk_and_save(hass, device: str) -> dict | None:
     model = tracker.get_model(data["zones"]) if tracker else None
     return {
         "zone": session["zone"],
+        "device": session["device"],
         "floor": session["floor"],
         "added_samples": len(session["samples"]),
         "total_samples": len(entry["samples"]),
@@ -204,7 +205,15 @@ def _state_payload(hass) -> dict:
         + [s.entity_id for s in hass.states.async_all("binary_sensor") if s.attributes.get("device_class") == "battery_charging"]
     )
 
+    bermuda_installed = "bermuda" in getattr(hass.config, "components", set())
+    if not bermuda_installed:
+        try:
+            bermuda_installed = bool(hass.config_entries.async_entries("bermuda"))
+        except Exception:
+            bermuda_installed = False
+
     return {
+        "bermuda_installed": bermuda_installed,
         "zones": zones_out,
         "zone_choices": zone_choices,
         "floors": floors,

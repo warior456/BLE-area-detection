@@ -38,11 +38,18 @@
     .person-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
     .trow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 13px; }
     .trow select { width: auto; max-width: 200px; padding: 4px 8px; font-size: 12px; }
+    .warn-box { background: rgba(217,119,6,0.14); border: 1px solid var(--warn); border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.45; }
+    .warn-box a { color: #93c5fd; font-weight: 600; }
+    .confirm-bar { margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--primary); background: rgba(59,130,246,0.12); display: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
     .toast { position: fixed; bottom: 16px; right: 16px; background: #111827; border: 1px solid var(--border); padding: 10px 14px; border-radius: 8px; font-size: 13px; display: none; z-index: 99; }
   </style>
 </head>
 <body>
   <div class="wrap">
+    <div id="bermudaWarn" class="warn-box" style="display:none;">
+      <strong>Bermuda BLE Trilateration is not installed.</strong> BLE Area Learning requires Bermuda to read Bluetooth distances from your ESPHome proxies.
+      <a href="https://github.com/agittins/bermuda#installation" target="_blank" rel="noopener noreferrer">Install Bermuda →</a>
+    </div>
     <div class="card">
       <h2>Walk-Based Area Calibration</h2>
       <div class="grid">
@@ -75,6 +82,13 @@
         </label>
         <button type="button" id="startBtn" class="btn btn-primary">Start Walk</button>
         <button type="button" id="stopBtn" class="btn" disabled>Stop &amp; Save Walk</button>
+      </div>
+      <div id="walkConfirmBar" class="confirm-bar">
+        <span id="walkConfirmText"></span>
+        <div class="row">
+          <button type="button" id="walkConfirmGo" class="btn btn-primary btn-sm">Confirm &amp; Start</button>
+          <button type="button" id="walkConfirmCancel" class="btn btn-sm">Cancel</button>
+        </div>
       </div>
       <div id="walkStatus" class="hint" style="margin-top:10px;">Ready to record a walk.</div>
     </div>
@@ -111,6 +125,8 @@
 
     let data = null;
     let personsDraft = null;
+    let pendingWalk = null;
+    let lastSaveSummary = "";
     let pollTimer = null;
     let pollMs = 0;
 
@@ -213,6 +229,7 @@
 
     function render() {
       if (!data) return;
+      document.getElementById("bermudaWarn").style.display = data.bermuda_installed === false ? "block" : "none";
       const zSel = document.getElementById("zoneSel");
       const zChoices = data.zone_choices || [];
       const zHtml = zChoices.map((c) => `<option value="${esc(c.name)}">${esc(c.name)} (${c.source === "calibrated" ? "calibrated" : "HA area"})</option>`).join("")
@@ -243,11 +260,12 @@
       document.getElementById("stopBtn").disabled = !sess;
       const ws = document.getElementById("walkStatus");
       if (sess) {
+        lastSaveSummary = "";
         const dt = Object.entries(sess.last_distances || {}).map(([r, v]) => `${r}: ${Number(v).toFixed(1)}m`).join(", ");
         ws.innerHTML = `<b>Recording "${esc(sess.zone)}"</b> (${esc(labelOf(sess.device))}) — ${sess.sample_count} samples · ${sess.receivers_seen} receivers · ${sess.elapsed_s}s`
           + (dt ? `<br>${esc(dt)}` : "");
       } else {
-        ws.textContent = "Ready to record a walk.";
+        ws.textContent = lastSaveSummary || "Ready to record a walk.";
       }
 
       document.getElementById("liveMatch").innerHTML = Object.entries(liveMap).map(([d, info]) => {
@@ -273,6 +291,10 @@
 
     function renderBermuda() {
       const host = document.getElementById("bermudaList");
+      if (data && data.bermuda_installed === false) {
+        host.innerHTML = '<span class="hint">Bermuda is not installed. <a href="https://github.com/agittins/bermuda#installation" target="_blank" rel="noopener noreferrer" style="color:#93c5fd;">Install Bermuda →</a></span>';
+        return;
+      }
       const devs = (data && data.bermuda_devices) || [];
       if (!devs.length) {
         host.innerHTML = '<span class="hint">No Bermuda devices found.</span>';
@@ -360,7 +382,7 @@
       }
     });
 
-    document.getElementById("startBtn").addEventListener("click", async () => {
+    document.getElementById("startBtn").addEventListener("click", () => {
       const zs = document.getElementById("zoneSel").value;
       const zone = (zs === "__custom__" ? document.getElementById("zoneInput").value : zs).trim();
       const fs = document.getElementById("floorSel").value;
@@ -368,12 +390,34 @@
       const device = document.getElementById("devSel").value;
       const append = document.getElementById("appendChk").checked;
       if (!zone || !device) return toast("Select an area and a device.");
-      await postAction({ action: "start", zone, floor, device, append });
+      const label = (data && data.device_aliases && data.device_aliases[device]) || device;
+      pendingWalk = { action: "start", zone, floor, device, append };
+      document.getElementById("walkConfirmText").innerHTML =
+        `Confirm walk for <b>${esc(zone)}</b> (${esc(floor)}) using <b>${esc(label)}</b>?`;
+      document.getElementById("walkConfirmBar").style.display = "flex";
+    });
+    document.getElementById("walkConfirmCancel").addEventListener("click", () => {
+      pendingWalk = null;
+      document.getElementById("walkConfirmBar").style.display = "none";
+    });
+    document.getElementById("walkConfirmGo").addEventListener("click", async () => {
+      if (!pendingWalk) return;
+      const payload = pendingWalk;
+      pendingWalk = null;
+      document.getElementById("walkConfirmBar").style.display = "none";
+      await postAction(payload);
     });
     document.getElementById("stopBtn").addEventListener("click", async () => {
       const device = document.getElementById("devSel").value || ((data && data.sessions && data.sessions[0]) ? data.sessions[0].device : "");
       if (!device) return;
-      if (await postAction({ action: "stop", device })) toast("Walk saved.");
+      const res = await postAction({ action: "stop", device });
+      if (res && res.result) {
+        const r = res.result;
+        const label = (res.device_aliases && res.device_aliases[r.device]) || r.device;
+        lastSaveSummary = `Saved ${r.added_samples} samples (${r.total_samples} total) for "${r.zone}" using "${label}" — quality: ${(r.quality || {}).rating || "poor"}.`;
+        document.getElementById("walkStatus").textContent = lastSaveSummary;
+        toast(`Saved ${r.added_samples} samples for ${r.zone}.`);
+      }
     });
     document.getElementById("zonesList").addEventListener("click", async (e) => {
       const btn = e.target.closest("[data-clear]");
@@ -406,6 +450,10 @@
 
     function renderBermuda() {
       const host = document.getElementById("bermudaList");
+      if (data && data.bermuda_installed === false) {
+        host.innerHTML = '<span class="hint">Bermuda is not installed. <a href="https://github.com/agittins/bermuda#installation" target="_blank" rel="noopener noreferrer" style="color:#93c5fd;">Install Bermuda →</a></span>';
+        return;
+      }
       const devs = (data && data.bermuda_devices) || [];
       if (!devs.length) {
         host.innerHTML = '<span class="hint">No Bermuda devices found.</span>';
