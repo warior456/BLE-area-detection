@@ -135,3 +135,44 @@ def test_entity_target_and_person_tracker_with_alias():
     assert written["sensor.ble_area_person_matteo_area"][0] == "Bureau"
     assert written["sensor.ble_area_zone_bureau"][0] == "1"
     assert pt.status["person.matteo"]["trackers"]["bermuda_123"] == "active"
+
+
+def test_person_tracker_falls_back_to_live_and_cached_sensor():
+    now = time.time()
+    written = {}
+
+    class _States:
+        @staticmethod
+        def get(eid):
+            if eid == "person.matteo":
+                return SimpleNamespace(state="not_home", attributes={"friendly_name": "Matteo"})
+            if eid == "sensor.custom_renamed_area":
+                return SimpleNamespace(state="Bureau", attributes={})
+            return None
+
+        @staticmethod
+        def async_set(eid, state, attrs=None):
+            written[eid] = (state, attrs or {})
+
+        @staticmethod
+        def async_remove(eid):
+            written.pop(eid, None)
+
+    hass = SimpleNamespace(
+        states=_States(),
+        bus=SimpleNamespace(async_fire=lambda *a, **k: None),
+        data={"ble_area_detection": {
+            "data": {
+                "zones": {"Bureau": {"samples": []}},
+                "device_aliases": {},
+                "persons": {"person.matteo": {"trackers": [{"key": "bermuda_123", "kind": "phone", "charging": None}]}},
+                "tracking": {"dwell_s": 0, "still_min": 10, "moved_recent_s": 120, "stale_s": 120},
+            },
+            "sensors": {"sensor.bermuda_123_ble_area": SimpleNamespace(entity_id="sensor.custom_renamed_area", _state="Bureau")},
+            "live": {"bermuda_123": {"zone": "Bureau", "conf": 0.95, "updated": now}},
+        }},
+    )
+    pt = PersonTracker(hass)
+    pt.tick(now)
+    assert written["sensor.ble_area_person_matteo_area"][0] == "Bureau"
+    assert written["sensor.ble_area_zone_bureau"][0] == "1"

@@ -112,14 +112,37 @@ class PersonTracker:
                 slug_to_raw[s] = raw
         return raw_to_slug, slug_to_raw
 
-    def _info(self, t: dict, live_by_key: dict, raw_to_slug: dict[str, str]) -> dict:
+    def _info(
+        self,
+        t: dict,
+        live_by_key: dict,
+        raw_to_slug: dict[str, str],
+        slug_to_raw: dict[str, str],
+    ) -> dict:
         key = t["key"]
         rec = live_by_key.get(key)
+        raw_key = slug_to_raw.get(key, key)
         sensor_key = raw_to_slug.get(key, key)
-        st = self.hass.states.get(f"sensor.{sensor_key}_ble_area")
-        if st is None and sensor_key != key:
-            st = self.hass.states.get(f"sensor.{key}_ble_area")
-        zone = st.state if st and st.state not in ("unknown", "unavailable", "") else None
+
+        zone = None
+        sensors_cache = self.hass.data.get(DOMAIN, {}).get("sensors") or {}
+        ent = sensors_cache.get(f"sensor.{key}_ble_area") or sensors_cache.get(f"sensor.{raw_key}_ble_area")
+        if ent is not None:
+            st = self.hass.states.get(ent.entity_id)
+            val = st.state if st else getattr(ent, "_state", None)
+            if val not in (None, "unknown", "unavailable", ""):
+                zone = val
+
+        if zone is None:
+            st = self.hass.states.get(f"sensor.{sensor_key}_ble_area")
+            if st is None and sensor_key != key:
+                st = self.hass.states.get(f"sensor.{key}_ble_area")
+            if st and st.state not in ("unknown", "unavailable", ""):
+                zone = st.state
+
+        if zone is None and rec and rec.get("zone") not in (None, "unknown", "unavailable", ""):
+            zone = rec["zone"]
+
         charging = False
         if t.get("charging"):
             cs = self.hass.states.get(t["charging"])
@@ -150,7 +173,7 @@ class PersonTracker:
             trackers = p.get("trackers") or []
             if not trackers:
                 continue
-            infos = {t["key"]: self._info(t, live_by_key, raw_to_slug) for t in trackers}
+            infos = {t["key"]: self._info(t, live_by_key, raw_to_slug, slug_to_raw) for t in trackers}
             key, statuses = pick_tracker(trackers, infos, now, cfg)
             person_state = self.hass.states.get(pid)
             away = person_state is not None and person_state.state not in ("home",)
