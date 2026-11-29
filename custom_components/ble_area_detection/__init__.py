@@ -449,12 +449,14 @@ async def async_setup_entry(hass: HomeAssistant, entry) -> bool:
 
     persons = PersonTracker(hass)
     bucket["persons"] = persons
-    persons.start()
+    persons.start(entry)
 
     old_task = bucket.pop("loop_task", None)
     if old_task:
         old_task.cancel()
-    bucket["loop_task"] = hass.async_create_task(_tracking_loop(hass))
+    bucket["loop_task"] = entry.async_create_background_task(
+        hass, _tracking_loop(hass), name=f"{DOMAIN}_tracking"
+    )
 
     old_unsub = bucket.pop("_auto_dist_unsub", None)
     if old_unsub:

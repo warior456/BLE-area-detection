@@ -67,9 +67,18 @@ class PersonTracker:
         self._published: set[str] = set()
         self._task = None
 
-    def start(self) -> None:
+    def start(self, entry=None) -> None:
         if self._task is None:
-            self._task = self.hass.async_create_task(self._run())
+            if entry is not None and hasattr(entry, "async_create_background_task"):
+                self._task = entry.async_create_background_task(
+                    self.hass, self._run(), name=f"{DOMAIN}_persons"
+                )
+            elif hasattr(self.hass, "async_create_background_task"):
+                self._task = self.hass.async_create_background_task(
+                    self._run(), name=f"{DOMAIN}_persons"
+                )
+            else:
+                self._task = self.hass.async_create_task(self._run())
 
     def stop(self) -> None:
         if self._task:
@@ -83,6 +92,8 @@ class PersonTracker:
         while True:
             try:
                 self.tick(time.time())
+            except asyncio.CancelledError:
+                raise
             except Exception as e:
                 _LOGGER.warning("BLE Area person tick failed: %s", e)
             await asyncio.sleep(TICK_S)
