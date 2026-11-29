@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "BLE Area Detection",
-        "description": "Set up map-free walk-based BLE area detection. Requires Bermuda BLE Trilateration to provide receiver distance sensors."
+        "description": "Set up map-free walk-based BLE area detection using Home Assistant's native Bluetooth scanners and proxies."
       }
     },
     "abort": {
@@ -14,18 +14,31 @@
     "step": {
       "init": {
         "data": {
-          "show_sidebar_panel": "Show sidebar panel"
+          "show_sidebar_panel": "Show sidebar panel",
+          "poll_interval": "Normal polling interval (seconds)",
+          "walk_poll_interval": "Walk-learning polling interval (seconds)",
+          "stale_timeout": "Device stale timeout (seconds)",
+          "smoothing_window": "RSSI smoothing window (seconds)",
+          "aggregation_mode": "Packet aggregation mode (median or mean)",
+          "rssi_filter": "Nearby discovery RSSI filter (dBm)",
+          "unknown_threshold": "Unknown-area distance threshold"
         }
       }
+    }
+  },
+  "issues": {
+    "recalibration_required": {
+      "title": "Re-calibration required after upgrade to native Bluetooth",
+      "description": "BLE Area Detection now reads raw Bluetooth signal strength directly from Home Assistant scanners instead of Bermuda distance sensors. Your previous meter-based room calibrations have been archived safely, so please re-walk each room in the BLE Areas panel."
     }
   },
   "services": {
     "zone_calibration_start": {
       "name": "Start zone walk calibration",
-      "description": "Start recording BLE distance samples while walking around an area.",
+      "description": "Start recording BLE signal fingerprints while walking around an area.",
       "fields": {
         "zone": {"name": "Zone", "description": "Area name to calibrate."},
-        "device": {"name": "Device", "description": "Tracked device slug (optional if person is provided)."},
+        "device": {"name": "Device", "description": "Tracked device key (optional if person is provided)."},
         "person": {"name": "Person", "description": "Person whose primary tracker is used."},
         "floor": {"name": "Floor", "description": "Optional floor name (defaults to Default)."},
         "append": {"name": "Append samples", "description": "Append to existing samples instead of replacing."}
@@ -35,7 +48,7 @@
       "name": "Stop zone walk calibration",
       "description": "Stop recording and save the learned fingerprint for the area.",
       "fields": {
-        "device": {"name": "Device", "description": "Tracked device slug."},
+        "device": {"name": "Device", "description": "Tracked device key."},
         "person": {"name": "Person", "description": "Person whose primary tracker is recording."},
         "zone": {"name": "Zone", "description": "Stop all active walks for this zone."}
       }

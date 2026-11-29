@@ -1,11 +1,10 @@
-"""Sensors for BLE Area Detection (clean has_entity_name + Bermuda device names)."""
+"""Sensors for BLE Area Detection (native habluetooth tracked devices & zones)."""
 from __future__ import annotations
 
 import logging
 import re
 
 from homeassistant.components.sensor import SensorEntity
-from homeassistant.core import callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -30,31 +29,27 @@ def alias_slug(text: str, fallback: str) -> str:
     return s or fallback
 
 
-def bermuda_device_name(hass, entity: str) -> str | None:
-    """Read the user/HA device name from Bermuda's device registry entry."""
-    try:
-        ent_reg = er.async_get(hass)
-        dev_reg = dr.async_get(hass)
-    except Exception:
-        return None
-    prefix = f"sensor.{entity}_distance_to_"
-    for e in getattr(ent_reg, "entities", {}).values():
-        if e.platform == "bermuda" and e.device_id and e.entity_id.startswith(prefix):
-            dev = dev_reg.async_get(e.device_id)
-            if dev:
-                name = dev.name_by_user or dev.name
-                if name and not str(name).lower().startswith("bermuda_"):
-                    return str(name).strip()
+def tracked_device_name(hass, entity: str) -> str | None:
+    """Resolve display name from tracked_devices or IdentityResolver."""
+    data = get_data(hass)
+    tmeta = (data.get("tracked_devices") or {}).get(entity)
+    if isinstance(tmeta, dict) and tmeta.get("name"):
+        return str(tmeta["name"]).strip()
+    resolver = hass.data.get(DOMAIN, {}).get("resolver")
+    if resolver is not None:
+        name = resolver.device_display_name(entity)
+        if name:
+            return str(name).strip()
     return None
 
 
 def resolve_device_alias(hass, entity: str) -> str | None:
-    """Explicit alias if configured, else Bermuda's HA device name."""
+    """Explicit alias if configured, else tracked/private_ble device name."""
     aliases = get_data(hass).get("device_aliases") or {}
     explicit = aliases.get(entity)
     if explicit and str(explicit).strip():
         return str(explicit).strip()
-    return bermuda_device_name(hass, entity)
+    return tracked_device_name(hass, entity)
 
 
 def entity_target(hass, entity: str, suffix: str, label: str) -> tuple[str, str]:
@@ -64,21 +59,17 @@ def entity_target(hass, entity: str, suffix: str, label: str) -> tuple[str, str]
     return f"sensor.{entity}_{suffix}", label
 
 
-def find_bermuda_via_device(hass, entity: str) -> dict | None:
-    try:
-        ent_reg = er.async_get(hass)
-        dev_reg = dr.async_get(hass)
-    except Exception:
+def find_via_device(hass, entity: str) -> dict | None:
+    resolver = hass.data.get(DOMAIN, {}).get("resolver")
+    if resolver is None:
         return None
-    prefix = f"sensor.{entity}_distance_to_"
-    for e in ent_reg.entities.values():
-        if e.platform == "bermuda" and e.device_id and e.entity_id.startswith(prefix):
-            dev = dev_reg.async_get(e.device_id)
-            if dev and _HAS_VIA_DEVICE_ID:
-                return {"via_device_id": dev.id}
-            if dev and dev.identifiers:
-                berm = [i for i in dev.identifiers if i[0] == "bermuda"]
-                return {"via_device": berm[0] if berm else next(iter(dev.identifiers))}
+    pble = resolver.private_ble_entries.get(entity)
+    if not pble:
+        return None
+    if _HAS_VIA_DEVICE_ID and pble.get("ha_device_id"):
+        return {"via_device_id": pble["ha_device_id"]}
+    if pble.get("via_device"):
+        return {"via_device": pble["via_device"]}
     return None
 
 
@@ -89,7 +80,7 @@ def apply_device_alias(hass, entity: str, alias: str) -> None:
     sensors_cache = hass.data.get(DOMAIN, {}).get("sensors") or {}
 
     clean = str(alias or "").strip()
-    effective = clean or bermuda_device_name(hass, entity) or entity
+    effective = clean or tracked_device_name(hass, entity) or entity
     target_slug = alias_slug(effective, entity)
 
     for suffix, label in SENSOR_KINDS:
@@ -113,27 +104,22 @@ def apply_device_alias(hass, entity: str, alias: str) -> None:
         dev_reg.async_update_device(dev.id, name=effective)
 
 
-def get_bermuda_entities(hass) -> list[str]:
-    ent_reg = er.async_get(hass)
-    found = set()
-    for st in hass.states.async_all("sensor"):
-        eid = st.entity_id
-        if "_distance_to_" not in eid:
-            continue
-        entry = ent_reg.async_get(eid)
-        if entry is not None and entry.platform == "bermuda":
-            found.add(eid[len("sensor."):].split("_distance_to_", 1)[0])
-    return sorted(found)
+def get_tracked_device_keys(hass) -> list[str]:
+    """Return all tracked canonical device keys."""
+    data = get_data(hass)
+    keys = set((data.get("tracked_devices") or {}).keys())
+    return sorted(keys)
 
 
 def ensure_sensors_for_entity(hass, entity: str, sensors_cache: dict, new_sensors: list) -> None:
     missing = [
-        (suffix, label) for suffix, label in SENSOR_KINDS
+        (suffix, label)
+        for suffix, label in SENSOR_KINDS
         if f"sensor.{entity}_{suffix}" not in sensors_cache
     ]
     if not missing:
         return
-    via = find_bermuda_via_device(hass, entity)
+    via = find_via_device(hass, entity)
     alias = resolve_device_alias(hass, entity)
     for suffix, label in missing:
         cache_key = f"sensor.{entity}_{suffix}"
@@ -143,12 +129,32 @@ def ensure_sensors_for_entity(hass, entity: str, sensors_cache: dict, new_sensor
         new_sensors.append(sensor)
 
 
+def sync_tracked_sensors(hass) -> None:
+    """Ensure BleAreaSensor entities exist for all currently tracked devices."""
+    bucket = hass.data.setdefault(DOMAIN, {})
+    sensors_cache = bucket.setdefault("sensors", {})
+    add_cb = bucket.get("_async_add_entities")
+    new_sensors: list[BleAreaSensor] = []
+    for entity in get_tracked_device_keys(hass):
+        ensure_sensors_for_entity(hass, entity, sensors_cache, new_sensors)
+    if new_sensors and callable(add_cb):
+        add_cb(new_sensors, update_before_add=True)
+
+
 class BleAreaSensor(SensorEntity):
     """Published area sensor for a tracked BLE device."""
 
     _attr_has_entity_name = True
 
-    def __init__(self, name: str, unique_id: str, entity_id: str, device_key: str, via_device: dict | None, alias: str | None = None) -> None:
+    def __init__(
+        self,
+        name: str,
+        unique_id: str,
+        entity_id: str,
+        device_key: str,
+        via_device: dict | None,
+        alias: str | None = None,
+    ) -> None:
         self._attr_name = name
         self._attr_unique_id = unique_id
         self._state = "unknown"
@@ -245,29 +251,5 @@ def ensure_zone_sensors(hass) -> None:
 async def async_setup_entry(hass, config_entry, async_add_entities):
     bucket = hass.data.setdefault(DOMAIN, {})
     bucket["_async_add_entities"] = async_add_entities
-    sensors_cache = bucket.setdefault("sensors", {})
-
-    entities = get_bermuda_entities(hass)
-    new_sensors: list[BleAreaSensor] = []
-    for entity in entities:
-        ensure_sensors_for_entity(hass, entity, sensors_cache, new_sensors)
-    if new_sensors:
-        async_add_entities(new_sensors, update_before_add=True)
-
+    sync_tracked_sensors(hass)
     ensure_zone_sensors(hass)
-
-    @callback
-    def _on_state_change(event):
-        eid = event.data.get("entity_id") or ""
-        if "_distance_to_" not in eid or event.data.get("old_state") is not None:
-            return
-        added: list[BleAreaSensor] = []
-        for entity in get_bermuda_entities(hass):
-            ensure_sensors_for_entity(hass, entity, sensors_cache, added)
-        if added:
-            async_add_entities(added, update_before_add=True)
-
-    unsub = bucket.pop("_sensor_unsub", None)
-    if unsub:
-        unsub()
-    bucket["_sensor_unsub"] = hass.bus.async_listen("state_changed", _on_state_change)

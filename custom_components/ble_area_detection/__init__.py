@@ -4,33 +4,60 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
-import math
-import time
 from pathlib import Path
+import time
+import uuid as uuid_lib
 
 from aiohttp import web
 from homeassistant.components import panel_custom
 from homeassistant.components.frontend import async_remove_panel
 from homeassistant.components.http import HomeAssistantView
-from homeassistant.const import Platform, UnitOfLength
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers import entity_registry as er
-from homeassistant.util.unit_conversion import DistanceConverter
 
-from .config_flow import OPTION_SHOW_SIDEBAR_PANEL
-from .const import DOMAIN, NORMAL_POLL_SECS, STALE_DISTANCE_SECS, WALK_POLL_SECS
-from .distance_sensors import enable_bermuda_device, setup_auto_enable, summarize_bermuda_devices
+from .ble_scanner import BleScannerEngine
+from .const import (
+    DEFAULT_AGGREGATION_MODE,
+    DEFAULT_POLL_INTERVAL_S,
+    DEFAULT_RSSI_FILTER_DBM,
+    DEFAULT_SMOOTHING_WINDOW_S,
+    DEFAULT_STALE_TIMEOUT_S,
+    DEFAULT_UNKNOWN_THRESHOLD,
+    DEFAULT_WALK_POLL_INTERVAL_S,
+    DEFAULT_WALK_SAMPLE_WINDOW_S,
+    DOMAIN,
+    OPTION_AGGREGATION_MODE,
+    OPTION_POLL_INTERVAL,
+    OPTION_RSSI_FILTER,
+    OPTION_SHOW_SIDEBAR_PANEL,
+    OPTION_SMOOTHING_WINDOW,
+    OPTION_STALE_TIMEOUT,
+    OPTION_UNKNOWN_THRESHOLD,
+    OPTION_WALK_POLL_INTERVAL,
+)
 from .fingerprinting import (
     DEFAULT_FLOOR_NAME,
     FingerprintTracker,
     WalkSessionManager,
+    compute_spot_offset,
     merge_walk_samples,
     zone_quality,
 )
+from .identity import (
+    IdentityResolver,
+    canonical_ibeacon_key,
+    canonical_mac_key,
+    normalize_mac,
+)
 from .persons import KINDS, PersonTracker
-from .sensor import apply_device_alias, bermuda_device_name, ensure_zone_sensors
-from .storage import get_data, load_data, save_data
+from .sensor import (
+    apply_device_alias,
+    ensure_zone_sensors,
+    sync_tracked_sensors,
+    tracked_device_name,
+)
+from .storage import DEFAULT_BLE_CONFIG, get_data, load_data, save_data
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.SENSOR]
@@ -38,47 +65,25 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 FRONTEND_DIR = Path(__file__).parent / "frontend"
 
 
-def _bermuda_distance_sensor_ids(hass) -> list[str]:
-    bucket = hass.data.get(DOMAIN)
-    cached = bucket.get("bermuda_sensor_ids") if isinstance(bucket, dict) else None
-    if cached is not None:
-        return cached
-    ent_reg = er.async_get(hass)
-    ids = [
-        entry.entity_id
-        for entry in ent_reg.entities.values()
-        if entry.platform == "bermuda"
-        and "_distance_to_" in entry.entity_id
-        and not entry.disabled_by
-    ]
-    if isinstance(bucket, dict):
-        bucket["bermuda_sensor_ids"] = ids
-    return ids
-
-
-def _collect_distances(hass, sensor_ids: list[str]) -> dict[str, dict[str, float]]:
-    now_ts = time.time()
-    by_dev: dict[str, dict[str, float]] = {}
-    for eid in sensor_ids:
-        st = hass.states.get(eid)
-        if st is None:
-            continue
-        last_upd = getattr(st, "last_updated", None)
-        if last_upd is not None and hasattr(last_upd, "timestamp"):
-            if now_ts - last_upd.timestamp() > STALE_DISTANCE_SECS:
-                continue
-        try:
-            dist = float(st.state)
-        except (TypeError, ValueError):
-            continue
-        if not math.isfinite(dist) or dist < 0:
-            continue
-        unit = st.attributes.get("unit_of_measurement")
-        if unit in DistanceConverter.VALID_UNITS and unit != UnitOfLength.METERS:
-            dist = DistanceConverter.convert(dist, unit, UnitOfLength.METERS)
-        dev, rec = eid[len("sensor."):].split("_distance_to_", 1)
-        by_dev.setdefault(dev, {})[rec] = dist
-    return by_dev
+def _effective_ble_config(hass) -> dict:
+    bucket = hass.data.get(DOMAIN, {})
+    data_cfg = (get_data(hass).get("ble_config") or {})
+    entry = bucket.get("config_entry")
+    opts = getattr(entry, "options", {}) if entry is not None else {}
+    merged = dict(DEFAULT_BLE_CONFIG)
+    merged.update({k: v for k, v in data_cfg.items() if v is not None})
+    for key in (
+        OPTION_POLL_INTERVAL,
+        OPTION_WALK_POLL_INTERVAL,
+        OPTION_STALE_TIMEOUT,
+        OPTION_SMOOTHING_WINDOW,
+        OPTION_AGGREGATION_MODE,
+        OPTION_RSSI_FILTER,
+        OPTION_UNKNOWN_THRESHOLD,
+    ):
+        if key in opts and opts[key] is not None:
+            merged[key] = opts[key]
+    return merged
 
 
 def _update_sensor_state(hass, cache_key: str, state: str, attrs: dict | None = None) -> None:
@@ -128,20 +133,27 @@ def _state_payload(hass) -> dict:
     bucket = hass.data.get(DOMAIN, {})
     data = get_data(hass)
     zones = data.get("zones") or {}
+    tracked = data.get("tracked_devices") or {}
+    offsets = data.get("device_offsets") or {}
     mgr: WalkSessionManager | None = bucket.get("walk_sessions")
     tracker: FingerprintTracker | None = bucket.get("fp_tracker")
     persons_rt: PersonTracker | None = bucket.get("persons")
+    resolver: IdentityResolver | None = bucket.get("resolver")
+    engine: BleScannerEngine | None = bucket.get("scanner_engine")
     live_map = bucket.get("live") or {}
+    cfg = _effective_ble_config(hass)
 
     ha_areas: list[str] = []
     ha_floors: list[str] = []
     try:
         from homeassistant.helpers import area_registry as ar
+
         ha_areas = sorted({a.name for a in ar.async_get(hass).async_list_areas() if getattr(a, "name", None)}, key=str.lower)
     except Exception:
         pass
     try:
         from homeassistant.helpers import floor_registry as fr
+
         ha_floors = sorted({f.name for f in fr.async_get(hass).async_list_floors() if getattr(f, "name", None)}, key=str.lower)
     except Exception:
         pass
@@ -161,8 +173,7 @@ def _state_payload(hass) -> dict:
             seen_z.add(an.lower())
             zone_choices.append({"name": an, "source": "ha_area"})
 
-    sensor_ids = _bermuda_distance_sensor_ids(hass)
-    devices_set = {eid[len("sensor."):].split("_distance_to_", 1)[0] for eid in sensor_ids}
+    devices_set = set(tracked.keys())
     if mgr:
         for s in mgr.status():
             if s.get("device"):
@@ -172,7 +183,7 @@ def _state_payload(hass) -> dict:
     aliases = dict(data.get("device_aliases") or {})
     for d in devices:
         if d not in aliases:
-            ha_name = bermuda_device_name(hass, d)
+            ha_name = tracked_device_name(hass, d)
             if ha_name:
                 aliases[d] = ha_name
 
@@ -186,20 +197,36 @@ def _state_payload(hass) -> dict:
         for zn, zd in sorted(zones.items(), key=lambda kv: kv[0].lower())
     ]
 
-    by_dev = _collect_distances(hass, sensor_ids)
+    now_mono = time.monotonic()
+    online_scanners = engine.online_scanners() if engine else None
     live_out = {}
     for d in devices:
-        dists = by_dev.get(d) or {}
-        if not dists:
+        rssi_map = (
+            engine.get_device_rssi(
+                d,
+                window_s=float(cfg["smoothing_window"]),
+                stale_timeout=float(cfg["stale_timeout"]),
+                aggregation_mode=str(cfg["aggregation_mode"]),
+                now_mono=now_mono,
+            )
+            if engine
+            else {}
+        )
+        if not rssi_map:
             continue
         rec = live_map.get(d)
         if rec and rec.get("zone"):
             match = {"zone": rec["zone"], "confidence": rec.get("conf", 1.0)}
         elif model:
-            match = model.predict(dists)
+            match = model.predict(
+                rssi_map,
+                online_scanners=online_scanners,
+                unknown_threshold=float(cfg["unknown_threshold"]),
+                device_offset=float(offsets.get(d, 0.0)),
+            )
         else:
             match = None
-        live_out[d] = {"distances": {k: round(v, 2) for k, v in dists.items()}, "match": match}
+        live_out[d] = {"rssi": rssi_map, "match": match}
 
     people = [
         {
@@ -214,23 +241,35 @@ def _state_payload(hass) -> dict:
         + [s.entity_id for s in hass.states.async_all("binary_sensor") if s.attributes.get("device_class") == "battery_charging"]
     )
 
-    bermuda_installed = "bermuda" in getattr(hass.config, "components", set())
-    if not bermuda_installed:
-        try:
-            bermuda_installed = bool(hass.config_entries.async_entries("bermuda"))
-        except Exception:
-            bermuda_installed = False
+    private_ble_list = []
+    if resolver:
+        for k, meta in sorted(resolver.private_ble_entries.items(), key=lambda kv: kv[1]["name"].lower()):
+            private_ble_list.append({
+                "key": k,
+                "name": meta["name"],
+                "entry_id": meta["entry_id"],
+                "tracked": k in tracked,
+            })
+
+    nearby = engine.get_nearby_devices(rssi_filter=int(cfg["rssi_filter"]), now_mono=now_mono) if engine else []
+    scanners = engine.scanner_health_list() if engine else []
 
     return {
-        "bermuda_installed": bermuda_installed,
         "zones": zones_out,
         "zone_choices": zone_choices,
         "floors": floors,
         "devices": devices,
+        "tracked_devices": tracked,
         "device_aliases": aliases,
+        "device_offsets": offsets,
+        "spot_reference": data.get("spot_reference"),
+        "legacy_zones_count": len(data.get("legacy_zones_v1") or {}),
         "sessions": mgr.status() if mgr else [],
         "live": live_out,
-        "bermuda_devices": summarize_bermuda_devices(hass),
+        "private_ble_devices": private_ble_list,
+        "nearby_devices": nearby,
+        "scanners": scanners,
+        "ble_config": cfg,
         "persons": {
             "people": people,
             "configured": data.get("persons") or {},
@@ -271,6 +310,8 @@ class BleAreaAPI(HomeAssistantView):
         action = str(body.get("action") or "").strip().lower()
         bucket = hass.data.get(DOMAIN, {})
         mgr: WalkSessionManager | None = bucket.get("walk_sessions")
+        resolver: IdentityResolver | None = bucket.get("resolver")
+        engine: BleScannerEngine | None = bucket.get("scanner_engine")
 
         if action == "start":
             if not mgr:
@@ -330,13 +371,159 @@ class BleAreaAPI(HomeAssistantView):
                 persons_rt.tick(time.time())
             return web.json_response(_state_payload(hass))
 
-        if action == "enable_bermuda":
-            dev_id = str(body.get("device_id") or "").strip()
-            if not dev_id:
-                return web.Response(status=400, text="device_id is required")
-            enabled = enable_bermuda_device(hass, dev_id)
-            bucket.pop("bermuda_sensor_ids", None)
-            return web.json_response({"enabled": enabled, **_state_payload(hass)})
+        if action == "track_private_ble":
+            key = str(body.get("key") or "").strip()
+            if not resolver or key not in resolver.private_ble_entries:
+                return web.Response(status=404, text="Private BLE device not found")
+            meta = resolver.private_ble_entries[key]
+            data = copy.deepcopy(get_data(hass))
+            data["tracked_devices"][key] = {
+                "key": key,
+                "type": "private_ble",
+                "name": meta["name"],
+                "entry_id": meta["entry_id"],
+            }
+            await save_data(hass, data)
+            resolver.sync_tracked_devices(data["tracked_devices"])
+            sync_tracked_sensors(hass)
+            return web.json_response(_state_payload(hass))
+
+        if action == "add_ibeacon":
+            raw_uuid = str(body.get("uuid") or "").strip()
+            try:
+                norm_uuid = str(uuid_lib.UUID(raw_uuid)).lower()
+                major = int(body.get("major"))
+                minor = int(body.get("minor"))
+            except Exception:
+                return web.Response(status=400, text="Valid UUID, major, and minor are required")
+            if not (0 <= major <= 65535 and 0 <= minor <= 65535):
+                return web.Response(status=400, text="major/minor must be 0..65535")
+            key = canonical_ibeacon_key(norm_uuid, major, minor)
+            name = str(body.get("name") or f"iBeacon {major}:{minor}").strip()
+            data = copy.deepcopy(get_data(hass))
+            data["tracked_devices"][key] = {
+                "key": key,
+                "type": "ibeacon",
+                "uuid": norm_uuid,
+                "major": major,
+                "minor": minor,
+                "name": name,
+            }
+            await save_data(hass, data)
+            if resolver:
+                resolver.sync_tracked_devices(data["tracked_devices"])
+            sync_tracked_sensors(hass)
+            return web.json_response(_state_payload(hass))
+
+        if action == "add_mac":
+            mac = normalize_mac(body.get("mac"))
+            if not mac:
+                return web.Response(status=400, text="Valid MAC address (AA:BB:CC:DD:EE:FF) is required")
+            key = canonical_mac_key(mac)
+            name = str(body.get("name") or mac).strip()
+            data = copy.deepcopy(get_data(hass))
+            data["tracked_devices"][key] = {
+                "key": key,
+                "type": "mac",
+                "mac": mac,
+                "name": name,
+            }
+            await save_data(hass, data)
+            if resolver:
+                resolver.sync_tracked_devices(data["tracked_devices"])
+            sync_tracked_sensors(hass)
+            return web.json_response(_state_payload(hass))
+
+        if action == "untrack_device":
+            key = str(body.get("device") or "").strip()
+            if not key:
+                return web.Response(status=400, text="device is required")
+            data = copy.deepcopy(get_data(hass))
+            data["tracked_devices"].pop(key, None)
+            data["device_offsets"].pop(key, None)
+            await save_data(hass, data)
+            if resolver:
+                resolver.sync_tracked_devices(data["tracked_devices"])
+            return web.json_response(_state_payload(hass))
+
+        if action == "set_spot_reference":
+            dev = str(body.get("device") or "").strip()
+            if not dev:
+                data = copy.deepcopy(get_data(hass))
+                data["spot_reference"] = None
+                await save_data(hass, data)
+                return web.json_response(_state_payload(hass))
+            if not engine:
+                return web.Response(status=503, text="Scanner engine not ready")
+            cfg = _effective_ble_config(hass)
+            rssi = engine.get_device_rssi(
+                dev,
+                window_s=float(cfg["smoothing_window"]),
+                stale_timeout=float(cfg["stale_timeout"]),
+                aggregation_mode=str(cfg["aggregation_mode"]),
+            )
+            if not rssi:
+                return web.Response(status=400, text="No live signal for reference device at this spot")
+            data = copy.deepcopy(get_data(hass))
+            data["spot_reference"] = {"device": dev, "rssi": rssi, "ts": time.time()}
+            await save_data(hass, data)
+            return web.json_response(_state_payload(hass))
+
+        if action == "calibrate_spot_offset":
+            dev = str(body.get("device") or "").strip()
+            if not dev:
+                return web.Response(status=400, text="device is required")
+            data = copy.deepcopy(get_data(hass))
+            ref = data.get("spot_reference")
+            if not isinstance(ref, dict) or not ref.get("rssi"):
+                return web.Response(status=400, text="Set a reference device at the spot first")
+            if not engine:
+                return web.Response(status=503, text="Scanner engine not ready")
+            cfg = _effective_ble_config(hass)
+            rssi = engine.get_device_rssi(
+                dev,
+                window_s=float(cfg["smoothing_window"]),
+                stale_timeout=float(cfg["stale_timeout"]),
+                aggregation_mode=str(cfg["aggregation_mode"]),
+            )
+            if not rssi:
+                return web.Response(status=400, text="No live signal for target device at this spot")
+            offset = compute_spot_offset(ref["rssi"], rssi)
+            if offset is None:
+                return web.Response(status=400, text="No overlapping scanners between reference and target device")
+            data["device_offsets"][dev] = offset
+            await save_data(hass, data)
+            return web.json_response({"offset": offset, **_state_payload(hass)})
+
+        if action == "clear_spot_offset":
+            dev = str(body.get("device") or "").strip()
+            data = copy.deepcopy(get_data(hass))
+            data["device_offsets"].pop(dev, None)
+            await save_data(hass, data)
+            return web.json_response(_state_payload(hass))
+
+        if action == "save_ble_config":
+            cfg_in = body.get("ble_config")
+            if not isinstance(cfg_in, dict):
+                return web.Response(status=400, text="ble_config must be an object")
+            data = copy.deepcopy(get_data(hass))
+            cur = dict(data.get("ble_config") or DEFAULT_BLE_CONFIG)
+            for k, lo, hi in (
+                ("poll_interval", 0.25, 10.0),
+                ("walk_poll_interval", 0.1, 2.0),
+                ("stale_timeout", 5.0, 120.0),
+                ("smoothing_window", 0.5, 15.0),
+                ("unknown_threshold", 1.0, 6.0),
+            ):
+                if k in cfg_in:
+                    cur[k] = min(hi, max(lo, float(cfg_in[k])))
+            if "rssi_filter" in cfg_in:
+                cur["rssi_filter"] = min(-40, max(-105, int(cfg_in["rssi_filter"])))
+            if cfg_in.get("aggregation_mode") in ("median", "mean"):
+                cur["aggregation_mode"] = cfg_in["aggregation_mode"]
+            data["ble_config"] = cur
+            await save_data(hass, data)
+            return web.json_response(_state_payload(hass))
 
         return web.Response(status=400, text=f"Unknown action: {action}")
 
@@ -346,18 +533,60 @@ async def _tracking_loop(hass: HomeAssistant) -> None:
     mgr: WalkSessionManager = bucket["walk_sessions"]
     tracker: FingerprintTracker = bucket["fp_tracker"]
     live: dict = bucket["live"]
+    engine: BleScannerEngine = bucket["scanner_engine"]
 
     while True:
+        cfg = _effective_ble_config(hass)
         try:
-            sensor_ids = _bermuda_distance_sensor_ids(hass)
-            by_dev = _collect_distances(hass, sensor_ids)
-            zones = get_data(hass).get("zones") or {}
+            now_mono = time.monotonic()
             now_ts = time.time()
+            stale_timeout = float(cfg["stale_timeout"])
+            smooth_win = float(cfg["smoothing_window"])
+            agg_mode = str(cfg["aggregation_mode"])
+            rssi_filter = int(cfg["rssi_filter"])
+            unknown_thresh = float(cfg["unknown_threshold"])
 
-            for dev, dists in by_dev.items():
-                mgr.record(dev, dists, now=now_ts)
+            engine.poll(stale_timeout=stale_timeout, rssi_filter=rssi_filter, now_mono=now_mono)
+
+            data = get_data(hass)
+            zones = data.get("zones") or {}
+            tracked = data.get("tracked_devices") or {}
+            offsets = data.get("device_offsets") or {}
+            online_scanners = engine.online_scanners()
+            active_sessions = {s["device"] for s in mgr.status(now_ts)}
+
+            for dev in list(tracked.keys()) + [d for d in active_sessions if d not in tracked]:
+                offset = float(offsets.get(dev, 0.0))
+                if dev in active_sessions:
+                    sample_win = min(DEFAULT_WALK_SAMPLE_WINDOW_S, smooth_win)
+                    sample_rssi = engine.get_device_rssi(
+                        dev,
+                        window_s=sample_win,
+                        stale_timeout=stale_timeout,
+                        aggregation_mode=agg_mode,
+                        now_mono=now_mono,
+                    )
+                    mgr.record(dev, sample_rssi, now=now_ts, device_offset=offset)
+
+                rssi_map = engine.get_device_rssi(
+                    dev,
+                    window_s=smooth_win,
+                    stale_timeout=stale_timeout,
+                    aggregation_mode=agg_mode,
+                    now_mono=now_mono,
+                )
+                if not rssi_map:
+                    continue
+
                 if zones:
-                    res = tracker.update(dev, zones, dists)
+                    res = tracker.update(
+                        dev,
+                        zones,
+                        rssi_map,
+                        online_scanners=online_scanners,
+                        unknown_threshold=unknown_thresh,
+                        device_offset=offset,
+                    )
                     zone = res["zone"]
                     scores = res.get("scores") or {}
                     nearest = max(scores, key=scores.get) if scores else "unknown"
@@ -377,7 +606,8 @@ async def _tracking_loop(hass: HomeAssistant) -> None:
         except Exception as e:
             _LOGGER.warning("BLE Area tracking tick failed: %s", e)
 
-        await asyncio.sleep(WALK_POLL_SECS if mgr.status() else NORMAL_POLL_SECS)
+        interval = float(cfg["walk_poll_interval"]) if mgr.status() else float(cfg["poll_interval"])
+        await asyncio.sleep(max(0.1, interval))
 
 
 def _register_services(hass: HomeAssistant) -> None:
@@ -431,7 +661,17 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry) -> bool:
     bucket = hass.data.setdefault(DOMAIN, {})
-    await load_data(hass)
+    bucket["config_entry"] = entry
+    data = await load_data(hass)
+
+    resolver = bucket.get("resolver") or IdentityResolver()
+    resolver.sync_private_ble_entries(hass)
+    resolver.sync_tracked_devices(data.get("tracked_devices") or {})
+    bucket["resolver"] = resolver
+
+    engine = bucket.get("scanner_engine") or BleScannerEngine(hass, resolver)
+    bucket["scanner_engine"] = engine
+
     bucket.setdefault("walk_sessions", WalkSessionManager())
     bucket.setdefault("fp_tracker", FingerprintTracker())
     bucket.setdefault("live", {})
@@ -468,22 +708,16 @@ async def async_setup_entry(hass: HomeAssistant, entry) -> bool:
         hass, _tracking_loop(hass), name=f"{DOMAIN}_tracking"
     )
 
-    old_unsub = bucket.pop("_auto_dist_unsub", None)
-    if old_unsub:
-        old_unsub()
-    bucket["_auto_dist_unsub"] = setup_auto_enable(hass)
+    def _on_reg_update(_event):
+        engine.invalidate_registry_cache()
+        resolver.sync_private_ble_entries(hass)
 
-    old_cache_unsub = bucket.pop("_sensor_cache_unsub", None)
-    if old_cache_unsub:
-        old_cache_unsub()
-
-    def _invalidate_sensor_cache(event):
-        eid = str((event.data or {}).get("entity_id") or "")
-        old_eid = str((event.data or {}).get("old_entity_id") or "")
-        if "_distance_to_" in eid or "_distance_to_" in old_eid:
-            bucket.pop("bermuda_sensor_ids", None)
-
-    bucket["_sensor_cache_unsub"] = hass.bus.async_listen("entity_registry_updated", _invalidate_sensor_cache)
+    for key in ("_dev_reg_unsub", "_area_reg_unsub"):
+        old = bucket.pop(key, None)
+        if old:
+            old()
+    bucket["_dev_reg_unsub"] = hass.bus.async_listen("device_registry_updated", _on_reg_update)
+    bucket["_area_reg_unsub"] = hass.bus.async_listen("area_registry_updated", _on_reg_update)
 
     _register_services(hass)
     return True
@@ -497,7 +731,7 @@ async def async_unload_entry(hass: HomeAssistant, entry) -> bool:
     persons = bucket.pop("persons", None)
     if persons:
         persons.stop()
-    for k in ("_sensor_unsub", "_auto_dist_unsub", "_sensor_cache_unsub"):
+    for k in ("_dev_reg_unsub", "_area_reg_unsub"):
         unsub = bucket.pop(k, None)
         if unsub:
             unsub()

@@ -15,9 +15,10 @@
     .wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
     h2 { margin: 0 0 12px; font-size: 16px; font-weight: 600; }
+    h3 { margin: 14px 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
     label.lbl { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 4px; }
-    select, input[type="text"] {
+    select, input[type="text"], input[type="number"] {
       width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
       background: var(--bg); color: var(--text); font-size: 14px;
     }
@@ -31,6 +32,8 @@
     .btn-sm { padding: 4px 10px; font-size: 12px; }
     .tag { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border); }
     .tag.ok { background: rgba(22,163,74,0.2); border-color: var(--ok); }
+    .tag.warn { background: rgba(217,119,6,0.2); border-color: var(--warn); }
+    .tag.bad { background: rgba(220,38,38,0.2); border-color: var(--bad); }
     .hint { font-size: 12px; color: var(--muted); }
     .zrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--border); }
     .zrow:last-child { border-bottom: 0; }
@@ -39,17 +42,19 @@
     .trow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 13px; }
     .trow select { width: auto; max-width: 200px; padding: 4px 8px; font-size: 12px; }
     .warn-box { background: rgba(217,119,6,0.14); border: 1px solid var(--warn); border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.45; }
-    .warn-box a { color: #93c5fd; font-weight: 600; }
     .confirm-bar { margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--primary); background: rgba(59,130,246,0.12); display: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
     .toast { position: fixed; bottom: 16px; right: 16px; background: #111827; border: 1px solid var(--border); padding: 10px 14px; border-radius: 8px; font-size: 13px; display: none; z-index: 99; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+    th { font-size: 11px; text-transform: uppercase; color: var(--muted); }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <div id="bermudaWarn" class="warn-box" style="display:none;">
-      <strong>Bermuda BLE Trilateration is not installed.</strong> BLE Area Detection requires Bermuda to read Bluetooth distances from your ESPHome proxies.
-      <a href="https://github.com/agittins/bermuda#installation" target="_blank" rel="noopener noreferrer">Install Bermuda →</a>
+    <div id="legacyWarn" class="warn-box" style="display:none;">
+      <strong>Re-calibration needed:</strong> BLE Area Detection now uses Home Assistant's native Bluetooth scanners directly. Your previous meter-based room calibrations were archived safely—please re-walk each room below.
     </div>
+
     <div class="card">
       <h2>Walk-Based Area Calibration</h2>
       <div class="grid">
@@ -100,6 +105,29 @@
     </div>
 
     <div class="card">
+      <h2>Spot Device Normalization</h2>
+      <div class="hint" style="margin-bottom:10px;">Place two devices in the exact same spot to align TX-power differences (e.g. a watch to your calibrated phone).</div>
+      <div class="grid">
+        <div>
+          <label class="lbl">1. Reference Device at Spot</label>
+          <div class="row" style="flex-wrap:nowrap;">
+            <select id="spotRefSel" style="flex:1; min-width:0;"></select>
+            <button type="button" id="setSpotRefBtn" class="btn btn-sm">Capture Spot</button>
+          </div>
+          <div id="spotRefStatus" class="hint" style="margin-top:4px;">No reference spot captured.</div>
+        </div>
+        <div>
+          <label class="lbl">2. Target Device at Same Spot</label>
+          <div class="row" style="flex:nowrap;">
+            <select id="spotTargetSel" style="flex:1; min-width:0;"></select>
+            <button type="button" id="calibrateSpotBtn" class="btn btn-primary btn-sm">Align Offset</button>
+          </div>
+          <div id="spotOffsetsList" class="hint" style="margin-top:4px;"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
       <div class="row" style="justify-content:space-between; margin-bottom:10px;">
         <h2 style="margin:0;">Persons</h2>
         <button type="button" id="savePersonsBtn" class="btn btn-primary btn-sm" disabled>Save Persons</button>
@@ -108,8 +136,82 @@
     </div>
 
     <div class="card">
-      <h2>Bermuda Devices</h2>
-      <div id="bermudaList" class="hint">Loading…</div>
+      <h2>Tracked Devices &amp; Scanners</h2>
+
+      <h3>Private BLE Devices (IRK)</h3>
+      <div id="privateBleList" class="hint">Loading…</div>
+
+      <h3>Tracked Devices</h3>
+      <div id="trackedList" class="hint">No devices tracked yet.</div>
+
+      <h3>Nearby BLE / iBeacons</h3>
+      <div class="row" style="margin-bottom:8px;">
+        <label class="hint" for="rssiFilterInp">Min RSSI (dBm):</label>
+        <input type="number" id="rssiFilterInp" value="-90" min="-105" max="-40" style="width:90px;">
+        <button type="button" id="applyFilterBtn" class="btn btn-sm">Apply</button>
+      </div>
+      <div id="nearbyList" class="hint">Scanning…</div>
+
+      <h3>Add Device Manually</h3>
+      <div class="grid">
+        <div>
+          <label class="lbl">iBeacon (UUID / Major / Minor)</label>
+          <input type="text" id="manUuid" placeholder="UUID (e.g. e2c56db5-dffb-48d2-b060-d0f5a71096e0)">
+          <div class="row" style="margin-top:6px;">
+            <input type="number" id="manMajor" placeholder="Major" min="0" max="65535" style="width:90px;">
+            <input type="number" id="manMinor" placeholder="Minor" min="0" max="65535" style="width:90px;">
+            <input type="text" id="manIbeaconName" placeholder="Name" style="flex:1; min-width:100px;">
+            <button type="button" id="addIbeaconBtn" class="btn btn-primary btn-sm">Add iBeacon</button>
+          </div>
+        </div>
+        <div>
+          <label class="lbl">Static BLE MAC</label>
+          <input type="text" id="manMac" placeholder="AA:BB:CC:DD:EE:FF">
+          <div class="row" style="margin-top:6px;">
+            <input type="text" id="manMacName" placeholder="Name" style="flex:1; min-width:100px;">
+            <button type="button" id="addMacBtn" class="btn btn-primary btn-sm">Add MAC</button>
+          </div>
+        </div>
+      </div>
+
+      <h3>Bluetooth Scanners &amp; Proxies</h3>
+      <div id="scannersList" class="hint">Loading…</div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+        <h2 style="margin:0;">Polling &amp; Signal Settings</h2>
+        <button type="button" id="saveBleCfgBtn" class="btn btn-primary btn-sm">Save Settings</button>
+      </div>
+      <div class="grid">
+        <div>
+          <label class="lbl">Normal Poll (s)</label>
+          <input type="number" id="cfgPoll" step="0.25" min="0.25" max="10">
+        </div>
+        <div>
+          <label class="lbl">Walk Learning Poll (s)</label>
+          <input type="number" id="cfgWalkPoll" step="0.05" min="0.1" max="2">
+        </div>
+        <div>
+          <label class="lbl">Smoothing Window (s)</label>
+          <input type="number" id="cfgSmooth" step="0.5" min="0.5" max="15">
+        </div>
+        <div>
+          <label class="lbl">Packet Aggregation</label>
+          <select id="cfgAgg">
+            <option value="median">Median (recommended)</option>
+            <option value="mean">Mean</option>
+          </select>
+        </div>
+        <div>
+          <label class="lbl">Stale Timeout (s)</label>
+          <input type="number" id="cfgStale" step="1" min="5" max="120">
+        </div>
+        <div>
+          <label class="lbl">Unknown Threshold</label>
+          <input type="number" id="cfgThresh" step="0.1" min="1" max="6">
+        </div>
+      </div>
     </div>
   </div>
   <div id="toast" class="toast"></div>
@@ -129,16 +231,14 @@
     let lastSaveSummary = "";
     let pollTimer = null;
     let pollMs = 0;
+    let cfgLoaded = false;
 
     window.addEventListener("message", (e) => {
       if (e.origin !== window.location.origin) return;
       if (e.data && e.data.type === "ble-area-auth" && e.data.token) {
         const isNew = e.data.token !== authToken;
         authToken = e.data.token;
-        if (isNew) {
-          deadToken = null;
-          authFails = 0;
-        }
+        if (isNew) { deadToken = null; authFails = 0; }
         settleToken();
         if (isNew || !data) loadState();
       }
@@ -198,11 +298,11 @@
       if (data) return;
       const html = `<span class="hint">${esc(msg)}</span>`;
       document.getElementById("personsList").innerHTML = html;
-      document.getElementById("bermudaList").innerHTML = html;
+      document.getElementById("scannersList").innerHTML = html;
     }
 
     function schedulePoll(activeWalk, hasError = false) {
-      const want = hasError ? 3000 : (activeWalk ? 750 : 5000);
+      const want = hasError ? 3000 : (activeWalk ? 500 : 4000);
       if (pollTimer && pollMs === want) return;
       if (pollTimer) clearInterval(pollTimer);
       pollMs = want;
@@ -246,7 +346,9 @@
 
     function render() {
       if (!data) return;
-      document.getElementById("bermudaWarn").style.display = data.bermuda_installed === false ? "block" : "none";
+      const zones = data.zones || [];
+      document.getElementById("legacyWarn").style.display = (data.legacy_zones_count > 0 && zones.length === 0) ? "block" : "none";
+
       const zSel = document.getElementById("zoneSel");
       const zChoices = data.zone_choices || [];
       const zHtml = zChoices.map((c) => `<option value="${esc(c.name)}">${esc(c.name)} (${c.source === "calibrated" ? "calibrated" : "HA area"})</option>`).join("")
@@ -266,11 +368,25 @@
       const labelOf = (d) => aliases[d] || d;
       const liveMap = data.live || {};
       const dHtml = '<option value="">-- Select device --</option>' + devs.map((d) => {
-        const n = liveMap[d] && liveMap[d].distances ? Object.keys(liveMap[d].distances).length : 0;
-        return `<option value="${esc(d)}">${esc(labelOf(d))} (${n > 0 ? n + " receivers" : "no live signal"})</option>`;
+        const n = liveMap[d] && liveMap[d].rssi ? Object.keys(liveMap[d].rssi).length : 0;
+        return `<option value="${esc(d)}">${esc(labelOf(d))} (${n > 0 ? n + " scanners" : "no live signal"})</option>`;
       }).join("");
-      const dKey = devs.map((d) => `${d}:${labelOf(d)}:${liveMap[d] ? Object.keys(liveMap[d].distances || {}).length : 0}`).join("|");
+      const dKey = devs.map((d) => `${d}:${labelOf(d)}:${liveMap[d] ? Object.keys(liveMap[d].rssi || {}).length : 0}`).join("|");
       syncSelect(dSel, dHtml, dKey, devs[0] || "");
+
+      const devOpts = '<option value="">-- Select --</option>' + devs.map((d) => `<option value="${esc(d)}">${esc(labelOf(d))}</option>`).join("");
+      const devKey = devs.map((d) => `${d}:${labelOf(d)}`).join("|");
+      syncSelect(document.getElementById("spotRefSel"), devOpts, devKey, devs[0] || "");
+      syncSelect(document.getElementById("spotTargetSel"), devOpts, devKey, devs[1] || devs[0] || "");
+
+      const ref = data.spot_reference;
+      document.getElementById("spotRefStatus").textContent = ref && ref.device
+        ? `Reference: ${labelOf(ref.device)} (${Object.keys(ref.rssi || {}).length} scanners)`
+        : "No reference spot captured.";
+      const offs = Object.entries(data.device_offsets || {});
+      document.getElementById("spotOffsetsList").innerHTML = offs.length
+        ? offs.map(([k, v]) => `<span class="tag">${esc(labelOf(k))}: ${v > 0 ? "+" : ""}${v} dB <button type="button" class="btn btn-sm" data-clear-offset="${esc(k)}" style="padding:0 5px;margin-left:4px;">✕</button></span>`).join(" ")
+        : "No per-device offsets set.";
 
       const sess = (data.sessions || []).find((s) => s.device === dSel.value) || (data.sessions || [])[0] || null;
       document.getElementById("startBtn").disabled = Boolean(sess);
@@ -278,8 +394,8 @@
       const ws = document.getElementById("walkStatus");
       if (sess) {
         lastSaveSummary = "";
-        const dt = Object.entries(sess.last_distances || {}).map(([r, v]) => `${r}: ${Number(v).toFixed(1)}m`).join(", ");
-        ws.innerHTML = `<b>Recording "${esc(sess.zone)}"</b> (${esc(labelOf(sess.device))}) — ${sess.sample_count} samples · ${sess.receivers_seen} receivers · ${sess.elapsed_s}s`
+        const dt = Object.entries(sess.last_rssi || {}).map(([r, v]) => `${r}: ${Math.round(v)} dBm`).join(", ");
+        ws.innerHTML = `<b>Recording "${esc(sess.zone)}"</b> (${esc(labelOf(sess.device))}) — ${sess.sample_count} samples · ${sess.receivers_seen} scanners · ${sess.elapsed_s}s`
           + (dt ? `<br>${esc(dt)}` : "");
       } else {
         ws.textContent = lastSaveSummary || "Ready to record a walk.";
@@ -292,41 +408,67 @@
       }).join("");
 
       const zl = document.getElementById("zonesList");
-      const zones = data.zones || [];
       zl.innerHTML = zones.length ? zones.map((z) => {
         const q = z.quality || {};
         return `<div class="zrow">
           <div><b>${esc(z.name)}</b> <span class="hint">(${esc(z.floor)})</span><br>
-          <span class="hint">${q.samples || 0} samples · ${q.receivers || 0} receivers · quality: <b>${esc(q.rating || "poor")}</b> (${Math.round((q.accuracy || 0) * 100)}%)</span></div>
+          <span class="hint">${q.samples || 0} samples · ${q.receivers || 0} scanners · quality: <b>${esc(q.rating || "poor")}</b> (${Math.round((q.accuracy || 0) * 100)}%)</span></div>
           <button type="button" class="btn btn-sm" data-clear="${esc(z.name)}">Clear</button>
         </div>`;
       }).join("") : '<span class="hint">No areas calibrated yet.</span>';
 
+      if (!cfgLoaded && data.ble_config) {
+        cfgLoaded = true;
+        const c = data.ble_config;
+        document.getElementById("cfgPoll").value = c.poll_interval ?? 1.0;
+        document.getElementById("cfgWalkPoll").value = c.walk_poll_interval ?? 0.25;
+        document.getElementById("cfgSmooth").value = c.smoothing_window ?? 3.0;
+        document.getElementById("cfgAgg").value = c.aggregation_mode ?? "median";
+        document.getElementById("cfgStale").value = c.stale_timeout ?? 25.0;
+        document.getElementById("cfgThresh").value = c.unknown_threshold ?? 2.2;
+        document.getElementById("rssiFilterInp").value = c.rssi_filter ?? -90;
+      }
+
       renderPersons();
-      renderBermuda();
+      renderDevicesAndScanners(labelOf);
     }
 
-    function renderBermuda() {
-      const host = document.getElementById("bermudaList");
-      if (data && data.bermuda_installed === false) {
-        host.innerHTML = '<span class="hint">Bermuda is not installed. <a href="https://github.com/agittins/bermuda#installation" target="_blank" rel="noopener noreferrer" style="color:#93c5fd;">Install Bermuda →</a></span>';
-        return;
-      }
-      const devs = (data && data.bermuda_devices) || [];
-      if (!devs.length) {
-        host.innerHTML = '<span class="hint">No Bermuda devices found.</span>';
-        return;
-      }
-      host.innerHTML = devs.map((d) => {
-        const badge = `<span class="tag${d.on === d.total ? " ok" : ""}">${d.on} / ${d.total} on</span>`;
-        const btn = d.off_integration > 0
-          ? `<button type="button" class="btn btn-primary btn-sm" data-enable-bermuda="${esc(d.device_id)}">Enable ${d.off_integration}</button>`
-          : "";
-        return `<div class="zrow">
-          <div><b>${esc(d.name)}</b></div>
-          <div class="row">${badge}${btn}</div>
-        </div>`;
-      }).join("");
+    function renderDevicesAndScanners(labelOf) {
+      const pble = data.private_ble_devices || [];
+      document.getElementById("privateBleList").innerHTML = pble.length
+        ? pble.map((p) => `<div class="zrow">
+            <div><b>${esc(p.name)}</b> <span class="hint">(${esc(p.key)})</span></div>
+            <div class="row">${p.tracked ? '<span class="tag ok">Tracked</span>' : `<button type="button" class="btn btn-primary btn-sm" data-track-pble="${esc(p.key)}">Track</button>`}</div>
+          </div>`).join("")
+        : '<span class="hint">No Private BLE Device entries found in Home Assistant.</span>';
+
+      const tracked = Object.values(data.tracked_devices || {});
+      document.getElementById("trackedList").innerHTML = tracked.length
+        ? tracked.map((t) => `<div class="zrow">
+            <div><b>${esc(labelOf(t.key))}</b> <span class="tag">${esc(t.type)}</span></div>
+            <button type="button" class="btn btn-sm" data-untrack="${esc(t.key)}">Untrack</button>
+          </div>`).join("")
+        : '<span class="hint">No devices tracked yet.</span>';
+
+      const nearby = data.nearby_devices || [];
+      document.getElementById("nearbyList").innerHTML = nearby.length
+        ? nearby.slice(0, 20).map((n) => `<div class="zrow">
+            <div><b>${esc(n.name)}</b> <span class="tag">${esc(n.type)}</span> <span class="hint">${n.rssi} dBm · ${esc(n.mac)}</span></div>
+            <button type="button" class="btn btn-sm" data-track-nearby="${esc(n.key)}">Track</button>
+          </div>`).join("")
+        : '<span class="hint">No nearby untracked devices above filter.</span>';
+
+      const scanners = data.scanners || [];
+      document.getElementById("scannersList").innerHTML = scanners.length
+        ? `<table><thead><tr><th>Scanner</th><th>Area</th><th>Type</th><th>Status</th><th>Last Seen</th></tr></thead><tbody>`
+          + scanners.map((s) => `<tr>
+            <td><b>${esc(s.name)}</b><br><span class="hint">${esc(s.source)}</span></td>
+            <td>${esc(s.area_name || "Unassigned")}</td>
+            <td><span class="tag${s.is_remote ? "" : " warn"}">${s.is_remote ? "Remote Proxy" : "Local Adapter"}</span></td>
+            <td><span class="tag ${s.online ? "ok" : "bad"}">${s.online ? "Online" : "Offline"}</span></td>
+            <td>${s.last_seen_s != null ? s.last_seen_s + "s ago" : "—"}</td>
+          </tr>`).join("") + `</tbody></table>`
+        : '<span class="hint">No Bluetooth scanners detected.</span>';
     }
 
     function renderPersons() {
@@ -441,6 +583,70 @@
       if (btn) await postAction({ action: "clear", zone: btn.dataset.clear });
     });
 
+    document.getElementById("setSpotRefBtn").addEventListener("click", async () => {
+      const device = document.getElementById("spotRefSel").value;
+      if (!device) return toast("Select a reference device.");
+      if (await postAction({ action: "set_spot_reference", device })) toast("Reference spot captured.");
+    });
+    document.getElementById("calibrateSpotBtn").addEventListener("click", async () => {
+      const device = document.getElementById("spotTargetSel").value;
+      if (!device) return toast("Select a target device.");
+      const res = await postAction({ action: "calibrate_spot_offset", device });
+      if (res && res.offset != null) toast(`Aligned offset: ${res.offset > 0 ? "+" : ""}${res.offset} dB`);
+    });
+    document.getElementById("spotOffsetsList").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-clear-offset]");
+      if (btn) await postAction({ action: "clear_spot_offset", device: btn.dataset.clearOffset });
+    });
+
+    document.getElementById("privateBleList").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-track-pble]");
+      if (btn && await postAction({ action: "track_private_ble", key: btn.dataset.trackPble })) toast("Private BLE device tracked.");
+    });
+    document.getElementById("trackedList").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-untrack]");
+      if (btn && await postAction({ action: "untrack_device", device: btn.dataset.untrack })) toast("Device untracked.");
+    });
+    document.getElementById("nearbyList").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-track-nearby]");
+      if (!btn || !data) return;
+      const item = (data.nearby_devices || []).find((n) => n.key === btn.dataset.trackNearby);
+      if (!item) return;
+      if (item.type === "ibeacon") {
+        await postAction({ action: "add_ibeacon", uuid: item.uuid, major: item.major, minor: item.minor, name: item.name });
+      } else {
+        await postAction({ action: "add_mac", mac: item.mac, name: item.name });
+      }
+      toast(`Tracked ${item.name}`);
+    });
+    document.getElementById("addIbeaconBtn").addEventListener("click", async () => {
+      const uuid = document.getElementById("manUuid").value.trim();
+      const major = Number(document.getElementById("manMajor").value);
+      const minor = Number(document.getElementById("manMinor").value);
+      const name = document.getElementById("manIbeaconName").value.trim();
+      if (await postAction({ action: "add_ibeacon", uuid, major, minor, name })) toast("iBeacon added.");
+    });
+    document.getElementById("addMacBtn").addEventListener("click", async () => {
+      const mac = document.getElementById("manMac").value.trim();
+      const name = document.getElementById("manMacName").value.trim();
+      if (await postAction({ action: "add_mac", mac, name })) toast("MAC device added.");
+    });
+    document.getElementById("applyFilterBtn").addEventListener("click", async () => {
+      const rssi_filter = Number(document.getElementById("rssiFilterInp").value);
+      if (await postAction({ action: "save_ble_config", ble_config: { rssi_filter } })) toast("Filter updated.");
+    });
+    document.getElementById("saveBleCfgBtn").addEventListener("click", async () => {
+      const ble_config = {
+        poll_interval: Number(document.getElementById("cfgPoll").value),
+        walk_poll_interval: Number(document.getElementById("cfgWalkPoll").value),
+        smoothing_window: Number(document.getElementById("cfgSmooth").value),
+        aggregation_mode: document.getElementById("cfgAgg").value,
+        stale_timeout: Number(document.getElementById("cfgStale").value),
+        unknown_threshold: Number(document.getElementById("cfgThresh").value),
+      };
+      if (await postAction({ action: "save_ble_config", ble_config })) toast("Settings saved.");
+    });
+
     document.getElementById("personsList").addEventListener("change", (e) => {
       const box = e.target.closest("[data-pid]");
       if (!box) return;
@@ -468,12 +674,6 @@
       if (await postAction({ action: "save_persons", persons: personsDraft })) {
         toast("Persons saved.");
       }
-    });
-    document.getElementById("bermudaList").addEventListener("click", async (e) => {
-      const btn = e.target.closest("[data-enable-bermuda]");
-      if (!btn) return;
-      const res = await postAction({ action: "enable_bermuda", device_id: btn.dataset.enableBermuda });
-      if (res) toast(`Enabled ${res.enabled || 0} sensors.`);
     });
   });
   </script>

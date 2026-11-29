@@ -1,7 +1,8 @@
-"""Tests for the standalone ble_area_detection integration."""
+"""Tests for the native habluetooth ble_area_detection integration."""
 import sys
 import time
 import types
+import uuid as uuid_lib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,7 +19,6 @@ for mod_name in (
     "homeassistant.core",
     "homeassistant.const",
     "homeassistant.util",
-    "homeassistant.util.unit_conversion",
     "homeassistant.helpers",
     "homeassistant.helpers.config_validation",
     "homeassistant.helpers.storage",
@@ -26,7 +26,9 @@ for mod_name in (
     "homeassistant.helpers.area_registry",
     "homeassistant.helpers.device_registry",
     "homeassistant.helpers.entity_registry",
+    "homeassistant.helpers.issue_registry",
     "homeassistant.components",
+    "homeassistant.components.bluetooth",
     "homeassistant.components.http",
     "homeassistant.components.frontend",
     "homeassistant.components.panel_custom",
@@ -37,12 +39,14 @@ for mod_name in (
 sys.modules["aiohttp"].web = types.SimpleNamespace(Response=object, FileResponse=object, json_response=lambda d: d)
 sys.modules["voluptuous"].Schema = lambda s: s
 sys.modules["voluptuous"].Required = lambda k, **kw: k
+sys.modules["voluptuous"].All = lambda *a: a[0]
+sys.modules["voluptuous"].Coerce = lambda t: t
+sys.modules["voluptuous"].Range = lambda **kw: (lambda v: v)
+sys.modules["voluptuous"].In = lambda opts: opts
 sys.modules["homeassistant"].config_entries = sys.modules["homeassistant.config_entries"]
 sys.modules["homeassistant.config_entries"].ConfigFlow = type("ConfigFlow", (), {"__init_subclass__": classmethod(lambda cls, **k: None)})
 sys.modules["homeassistant.config_entries"].OptionsFlow = object
 sys.modules["homeassistant.const"].Platform = types.SimpleNamespace(SENSOR="sensor")
-sys.modules["homeassistant.const"].UnitOfLength = types.SimpleNamespace(METERS="m")
-sys.modules["homeassistant.util.unit_conversion"].DistanceConverter = types.SimpleNamespace(VALID_UNITS={"m"})
 sys.modules["homeassistant.components.http"].HomeAssistantView = object
 sys.modules["homeassistant.components.frontend"].async_remove_panel = lambda *a, **k: None
 sys.modules["homeassistant.core"].HomeAssistant = object
@@ -52,54 +56,237 @@ sys.modules["homeassistant.helpers.config_validation"].config_entry_only_config_
 sys.modules["homeassistant.helpers.storage"].Store = object
 sys.modules["homeassistant.helpers.entity"].DeviceInfo = dict
 sys.modules["homeassistant.components.sensor"].SensorEntity = object
+sys.modules["homeassistant.helpers.issue_registry"].IssueSeverity = types.SimpleNamespace(WARNING="warning", ERROR="error")
 
 from ble_area_detection import fingerprinting as fp  # noqa: E402
-from ble_area_detection.persons import PersonTracker  # noqa: E402
+from ble_area_detection.ble_scanner import BleScannerEngine  # noqa: E402
+from ble_area_detection.identity import (  # noqa: E402
+    APPLE_COMPANY_ID,
+    IdentityResolver,
+    canonical_ibeacon_key,
+    canonical_irk_key,
+    canonical_mac_key,
+    parse_ibeacon,
+    parse_irk,
+)
+from ble_area_detection.persons import PersonTracker, pick_tracker  # noqa: E402
 from ble_area_detection.sensor import entity_target  # noqa: E402
+from ble_area_detection.storage import migrate_v1_to_v2  # noqa: E402
 
 
-def test_mlp_classification_and_pocket_invariance():
+def _fake_encrypt(key: bytes, block: bytes) -> bytes:
+    """Deterministic 16-byte keyed permutation for testing RPA resolution without cryptography."""
+    out = bytearray(16)
+    for i in range(16):
+        out[i] = (key[i] ^ block[i] ^ ((i * 37) & 0xFF)) & 0xFF
+    return bytes(out)
+
+
+def _make_rpa(irk: bytes, prand3: bytes) -> str:
+    """Construct a valid BLE RPA MAC (MSB 0b01) matching _fake_encrypt."""
+    p0 = (prand3[0] & 0x3F) | 0x40
+    prand = bytes([p0, prand3[1], prand3[2]])
+    h = _fake_encrypt(irk, b"\x00" * 13 + prand)[13:16]
+    raw = prand + h
+    return ":".join(f"{b:02x}" for b in raw)
+
+
+def test_raw_dbm_classification_tx_invariance_and_offline_masking():
     zones = {
         "Kitchen": {
             "samples": [
-                {"distances": {"r_k": 1.5, "r_g": 4.2, "r_l": 5.0}},
-                {"distances": {"r_k": 2.8, "r_g": 2.2, "r_l": 6.0}},
-                {"distances": {"r_k": 2.0, "r_g": 3.5, "r_l": 5.5}},
+                {"rssi": {"s_k": -52.0, "s_g": -78.0, "s_l": -84.0}},
+                {"rssi": {"s_k": -56.0, "s_g": -75.0, "s_l": -86.0}},
+                {"rssi": {"s_k": -54.0, "s_g": -76.0, "s_l": -85.0}},
             ]
         },
         "Garage": {
             "samples": [
-                {"distances": {"r_k": 6.0, "r_g": 1.2, "r_l": 9.5}},
-                {"distances": {"r_k": 7.5, "r_g": 2.0, "r_l": 11.0}},
-                {"distances": {"r_k": 6.8, "r_g": 1.6, "r_l": 10.2}},
+                {"rssi": {"s_k": -86.0, "s_g": -48.0, "s_l": -95.0}},
+                {"rssi": {"s_k": -89.0, "s_g": -52.0, "s_l": -97.0}},
+                {"rssi": {"s_k": -87.0, "s_g": -50.0, "s_l": -96.0}},
             ]
         },
     }
-    assert fp.classify_sample(zones, {"r_k": 2.7, "r_g": 2.3, "r_l": 5.9})["zone"] == "Kitchen"
-    assert fp.classify_sample(zones, {"r_k": 1.5 * 1.8, "r_g": 4.2 * 1.8, "r_l": 5.0 * 1.8})["zone"] == "Kitchen"
-    assert fp.classify_sample(zones, {"r_k": 25.0, "r_g": 28.0, "r_l": 30.0})["zone"] == "unknown"
+    # Normal match
+    assert fp.classify_sample(zones, {"s_k": -53.0, "s_g": -77.0, "s_l": -85.0})["zone"] == "Kitchen"
+    # Watch with -8 dB lower TX power (spot offset = -8.0 dB)
+    assert fp.classify_sample(
+        zones,
+        {"s_k": -61.0, "s_g": -85.0, "s_l": -93.0},
+        device_offset=-8.0,
+    )["zone"] == "Kitchen"
+    # Offline scanner s_l masked out + newly added post-calibration scanner s_new ignored
+    assert fp.classify_sample(
+        zones,
+        {"s_k": -53.0, "s_g": -77.0, "s_new": -45.0},
+        online_scanners={"s_k", "s_g", "s_new"},
+    )["zone"] == "Kitchen"
+    # Out-of-distribution signal
+    assert fp.classify_sample(zones, {"s_k": -104.0, "s_g": -104.0, "s_l": -104.0})["zone"] == "unknown"
 
 
-def test_walk_session_dedup_and_merge():
+def test_spot_offset_normalization():
+    offset = fp.compute_spot_offset(
+        {"s1": -55.0, "s2": -70.0, "s3": -82.0},
+        {"s1": -63.0, "s2": -77.0, "s3": -90.0},
+    )
+    assert offset == -8.0
+
+
+def test_multi_scanner_polling_fresh_gating_and_local_adapter():
+    class BaseHaRemoteScanner:
+        pass
+
+    class HaScanner:
+        pass
+
+    mac = "aa:bb:cc:dd:ee:01"
+    sc1 = BaseHaRemoteScanner()
+    sc1.source = "11:22:33:44:55:01"
+    sc1.name = "Kitchen Proxy"
+    sc1.discovered_devices_and_advertisement_data = {
+        mac: (SimpleNamespace(rssi=-55), SimpleNamespace(rssi=-55, manufacturer_data={}, local_name="Tag"))
+    }
+    sc1.time_since_last_device_detection = {mac: 0.2}
+
+    sc2 = BaseHaRemoteScanner()
+    sc2.source = "11:22:33:44:55:02"
+    sc2.name = "Hall Proxy"
+    sc2.discovered_devices_and_advertisement_data = {
+        mac: (SimpleNamespace(rssi=-79), SimpleNamespace(rssi=-79, manufacturer_data={}, local_name="Tag"))
+    }
+    sc2.time_since_last_device_detection = {mac: 0.3}
+
+    local_sc = HaScanner()
+    local_sc.source = "hci0"
+    local_sc.name = "Local BlueZ"
+    local_sc.discovered_devices_and_advertisement_data = {
+        mac: (SimpleNamespace(rssi=-65), SimpleNamespace(rssi=-65, manufacturer_data={}, local_name="Tag"))
+    }
+    local_sc.time_since_last_device_detection = {}
+
+    sys.modules["homeassistant.components.bluetooth"].async_current_scanners = lambda hass: [sc1, sc2, local_sc]
+
+    resolver = IdentityResolver()
+    key = canonical_mac_key(mac)
+    resolver.sync_tracked_devices({key: {"key": key, "type": "mac", "mac": mac, "name": "Tag"}})
+    engine = BleScannerEngine(SimpleNamespace(), resolver)
+
+    # First poll: both remote scanners record fresh packets
+    fresh1 = engine.poll(now_mono=100.0)
+    assert fresh1[key] == {sc1.source: -55, sc2.source: -79}
+    assert engine.scanners["hci0"]["is_remote"] is False
+    assert engine.scanners[sc1.source]["is_remote"] is True
+
+    # Second poll at 101.0: elapsed increased by 1.0s -> cached, NO ghost sample!
+    sc1.time_since_last_device_detection[mac] = 1.2
+    sc2.time_since_last_device_detection[mac] = 1.3
+    fresh2 = engine.poll(now_mono=101.0)
+    assert fresh2 == {}
+
+    # Third poll at 101.5: sc1 resets elapsed to 0.1s (new packet -59), sc2 stays stale
+    sc1.discovered_devices_and_advertisement_data[mac] = (
+        SimpleNamespace(rssi=-59),
+        SimpleNamespace(rssi=-59, manufacturer_data={}, local_name="Tag"),
+    )
+    sc1.time_since_last_device_detection[mac] = 0.1
+    sc2.time_since_last_device_detection[mac] = 1.8
+    fresh3 = engine.poll(now_mono=101.5)
+    assert fresh3[key] == {sc1.source: -59}
+
+    # Per-sample median aggregation over window
+    rssi_med = engine.get_device_rssi(key, window_s=3.0, aggregation_mode="median", now_mono=101.5)
+    assert rssi_med[sc1.source] == -57.0
+    assert rssi_med[sc2.source] == -79.0
+
+
+def test_private_ble_irk_resolution_cache_and_rpa_rotation():
+    irk_hex = "00112233445566778899aabbccddeeff"
+    irk = parse_irk(irk_hex)
+    assert irk is not None
+
+    resolver = IdentityResolver(encrypt_fn=_fake_encrypt)
+    entry = SimpleNamespace(entry_id="abc123", title="Matteo Phone", data={"irk": irk_hex})
+    hass = SimpleNamespace(config_entries=SimpleNamespace(async_entries=lambda dom: [entry] if dom == "private_ble_device" else []))
+    resolver.sync_private_ble_entries(hass)
+    key = canonical_irk_key("abc123")
+    resolver.sync_tracked_devices({key: {"key": key, "type": "private_ble", "name": "Matteo Phone"}})
+
+    rpa1 = _make_rpa(irk, b"\x01\x02\x03")
+    rpa2 = _make_rpa(irk, b"\x04\x05\x06")
+    other_rpa = _make_rpa(b"\xff" * 16, b"\x07\x08\x09")
+
+    assert resolver.resolve(rpa1, now=10.0) == key
+    assert resolver.resolve(rpa2, now=12.0) == key
+    # Negative cache hit
+    assert resolver.resolve(other_rpa, now=12.0) is None
+    assert other_rpa in resolver._rpa_cache
+    assert resolver._rpa_cache[other_rpa][0] is None
+
+
+def test_ibeacon_parsing_across_rotating_macs():
+    u = uuid_lib.UUID("e2c56db5-dffb-48d2-b060-d0f5a71096e0")
+    payload = b"\x02\x15" + u.bytes + (100).to_bytes(2, "big") + (7).to_bytes(2, "big") + (-59).to_bytes(1, "big", signed=True)
+    parsed = parse_ibeacon({APPLE_COMPANY_ID: payload})
+    assert parsed == (str(u), 100, 7, -59)
+
+    resolver = IdentityResolver()
+    key = canonical_ibeacon_key(str(u), 100, 7)
+    resolver.sync_tracked_devices({key: {"key": key, "type": "ibeacon", "uuid": str(u), "major": 100, "minor": 7, "name": "Companion"}})
+    assert resolver.resolve("41:00:00:00:00:01", {APPLE_COMPANY_ID: payload}, now=1.0) == key
+    assert resolver.resolve("42:00:00:00:00:99", {APPLE_COMPANY_ID: payload}, now=2.0) == key
+
+
+def test_v1_to_v2_storage_migration():
+    v1 = {
+        "zones": {
+            "Kitchen": {"name": "Kitchen", "floor": "Ground", "samples": [{"ts": 1, "device": "d1", "distances": {"r1": 2.0}}]}
+        },
+        "device_aliases": {"d1": "Phone"},
+        "persons": {"person.matteo": {"trackers": []}},
+    }
+    v2, had_legacy = migrate_v1_to_v2(v1)
+    assert had_legacy is True
+    assert v2["schema_version"] == 2
+    assert v2["zones"] == {}
+    assert "Kitchen" in v2["legacy_zones_v1"]
+    assert v2["device_aliases"]["d1"] == "Phone"
+
+
+def test_walk_session_debounce_and_person_priority_charging():
     mgr = fp.WalkSessionManager()
-    mgr.start("Bureau", "gsm_matteo", now=100.0)
-    assert mgr.record("gsm_matteo", {"r1": 2.0, "r2": 4.0}, now=101.0)
-    assert not mgr.record("gsm_matteo", {"r1": 2.0, "r2": 4.0}, now=102.0)
-    assert mgr.record("gsm_matteo", {"r1": 2.5, "r2": 3.5}, now=102.0)
-    stopped = mgr.stop("gsm_matteo")
+    mgr.start("Bureau", "irk_abc", now=100.0)
+    assert mgr.record("irk_abc", {"r1": -58.0, "r2": -74.0}, now=101.0)
+    assert not mgr.record("irk_abc", {"r1": -58.0, "r2": -74.0}, now=102.0)
+    assert mgr.record("irk_abc", {"r1": -62.0, "r2": -71.0}, now=102.0)
+    stopped = mgr.stop("irk_abc")
     assert len(stopped["samples"]) == 2
     store = {"zones": {}}
-    entry = fp.merge_walk_samples(store, "Bureau", stopped["samples"])
+    entry = fp.merge_walk_samples(store, "Bureau", stopped["samples"], append=True)
     assert len(entry["samples"]) == 2
 
-
-def test_entity_target_and_person_tracker_with_alias():
+    # Person priority + charging exclusion
     now = time.time()
+    trackers = [
+        {"key": "watch_1", "kind": "watch", "charging": "binary_sensor.watch_charging"},
+        {"key": "phone_1", "kind": "phone", "charging": None},
+    ]
+    infos = {
+        "watch_1": {"zone": "Bedroom", "updated": now, "charging": True},
+        "phone_1": {"zone": "Bureau", "updated": now, "charging": False},
+    }
+    picked, statuses = pick_tracker(trackers, infos, now, {"stale_s": 120})
+    assert picked == "phone_1"
+    assert statuses["watch_1"] == "charging"
+    assert statuses["phone_1"] == "active"
+
+    # PersonTracker integration with alias
+    written = {}
     states_map = {
         "person.matteo": SimpleNamespace(state="home", attributes={"friendly_name": "Matteo"}),
         "sensor.gsm_matteo_ble_area": SimpleNamespace(state="Bureau", attributes={}),
     }
-    written = {}
 
     class _States:
         @staticmethod
@@ -120,60 +307,18 @@ def test_entity_target_and_person_tracker_with_alias():
         data={"ble_area_detection": {
             "data": {
                 "zones": {"Bureau": {"samples": []}},
-                "device_aliases": {"bermuda_123": "Gsm matteo"},
-                "persons": {"person.matteo": {"trackers": [{"key": "bermuda_123", "kind": "phone", "charging": None}]}},
+                "tracked_devices": {"irk_abc": {"key": "irk_abc", "type": "private_ble", "name": "Gsm matteo"}},
+                "device_aliases": {"irk_abc": "Gsm matteo"},
+                "persons": {"person.matteo": {"trackers": [{"key": "irk_abc", "kind": "phone", "charging": None}]}},
                 "tracking": {"dwell_s": 0, "still_min": 10, "moved_recent_s": 120, "stale_s": 120},
             },
-            "live": {"bermuda_123": {"zone": "Bureau", "conf": 0.99, "updated": now}},
+            "live": {"irk_abc": {"zone": "Bureau", "conf": 0.99, "updated": now}},
         }},
     )
-
-    eid, label = entity_target(hass, "bermuda_123", "ble_area", "Area")
+    eid, label = entity_target(hass, "irk_abc", "ble_area", "Area")
     assert eid == "sensor.gsm_matteo_ble_area"
     assert label == "Area"
 
-    pt = PersonTracker(hass)
-    pt.tick(now)
-    assert written["sensor.ble_area_person_matteo_area"][0] == "Bureau"
-    assert written["sensor.ble_area_zone_bureau"][0] == "1"
-    assert pt.status["person.matteo"]["trackers"]["bermuda_123"] == "active"
-
-
-def test_person_tracker_falls_back_to_live_and_cached_sensor():
-    now = time.time()
-    written = {}
-
-    class _States:
-        @staticmethod
-        def get(eid):
-            if eid == "person.matteo":
-                return SimpleNamespace(state="not_home", attributes={"friendly_name": "Matteo"})
-            if eid == "sensor.custom_renamed_area":
-                return SimpleNamespace(state="Bureau", attributes={})
-            return None
-
-        @staticmethod
-        def async_set(eid, state, attrs=None):
-            written[eid] = (state, attrs or {})
-
-        @staticmethod
-        def async_remove(eid):
-            written.pop(eid, None)
-
-    hass = SimpleNamespace(
-        states=_States(),
-        bus=SimpleNamespace(async_fire=lambda *a, **k: None),
-        data={"ble_area_detection": {
-            "data": {
-                "zones": {"Bureau": {"samples": []}},
-                "device_aliases": {},
-                "persons": {"person.matteo": {"trackers": [{"key": "bermuda_123", "kind": "phone", "charging": None}]}},
-                "tracking": {"dwell_s": 0, "still_min": 10, "moved_recent_s": 120, "stale_s": 120},
-            },
-            "sensors": {"sensor.bermuda_123_ble_area": SimpleNamespace(entity_id="sensor.custom_renamed_area", _state="Bureau")},
-            "live": {"bermuda_123": {"zone": "Bureau", "conf": 0.95, "updated": now}},
-        }},
-    )
     pt = PersonTracker(hass)
     pt.tick(now)
     assert written["sensor.ble_area_person_matteo_area"][0] == "Bureau"

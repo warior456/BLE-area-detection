@@ -1,11 +1,11 @@
 {
   "domain": "ble_area_detection",
   "name": "BLE Area Detection",
-  "after_dependencies": ["bermuda"],
+  "after_dependencies": ["private_ble_device", "esphome", "shelly"],
   "categories": ["presence_location"],
   "codeowners": ["@warior456"],
   "config_flow": true,
-  "dependencies": ["http", "panel_custom"],
+  "dependencies": ["bluetooth", "http", "panel_custom"],
   "documentation": "https://github.com/warior456/BLE-area-detection",
   "integration_type": "device",
   "iot_class": "calculated",
@@ -14,5 +14,5 @@
     "numpy>=2.0.0",
     "scipy>=1.16.0"
   ],
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

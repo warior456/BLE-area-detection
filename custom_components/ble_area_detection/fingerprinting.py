@@ -1,8 +1,9 @@
-"""Walk-based BLE zone fingerprinting (MLP neural network classifier)."""
+"""Walk-based BLE zone fingerprinting (raw dBm MLP classifier + spot normalization)."""
 from __future__ import annotations
 
 import logging
 import math
+import statistics
 import time
 import uuid
 from typing import Any
@@ -10,11 +11,12 @@ from typing import Any
 import numpy as np
 from scipy.optimize import minimize
 
+from .const import DEFAULT_RSSI_FLOOR_DBM, DEFAULT_UNKNOWN_THRESHOLD
+
 _LOGGER = logging.getLogger(__name__)
 
-MIN_DIST_M = 0.2
-MAX_DIST_M = 20.0
-DEFAULT_UNKNOWN_DIST = 2.6
+MIN_RSSI_DBM = DEFAULT_RSSI_FLOOR_DBM
+MAX_RSSI_DBM = -25.0
 MAX_SAMPLES_PER_ZONE = 600
 MIN_SAMPLE_INTERVAL_S = 0.4
 
@@ -28,32 +30,45 @@ MLP_HIDDEN_UNITS = 16
 MLP_L2_REG = 0.08
 
 
-def _log_d(d: float) -> float:
-    return math.log10(min(max(float(d), MIN_DIST_M), MAX_DIST_M))
+def _clamp_rssi(val: float) -> float:
+    return min(max(float(val), MIN_RSSI_DBM), MAX_RSSI_DBM)
 
 
-def _featurize(distances: dict[str, float], receivers: list[str]) -> np.ndarray:
-    """Build [log_d, centered_log_d, visibility_mask] feature vector."""
+def _featurize(
+    rssi_map: dict[str, float],
+    receivers: list[str],
+    *,
+    device_offset: float = 0.0,
+) -> np.ndarray:
+    """Build [rssi, centered_rssi, visibility_mask] feature vector."""
     n = len(receivers)
-    miss_log = _log_d(MAX_DIST_M)
-    log_vals = np.empty(n, dtype=float)
+    rssi_vals = np.empty(n, dtype=float)
     mask = np.zeros(n, dtype=float)
-    observed = []
+    observed: list[float] = []
     for i, r in enumerate(receivers):
-        if r in distances:
-            v = _log_d(distances[r])
-            log_vals[i] = v
+        if r in rssi_map:
+            v = _clamp_rssi(float(rssi_map[r]) - device_offset)
+            rssi_vals[i] = v
             mask[i] = 1.0
             observed.append(v)
         else:
-            log_vals[i] = miss_log
-    mean_obs = float(np.mean(observed)) if observed else miss_log
-    centered = np.where(mask > 0, log_vals - mean_obs, 0.0)
-    return np.concatenate([log_vals, centered, mask])
+            rssi_vals[i] = MIN_RSSI_DBM
+    mean_obs = float(np.mean(observed)) if observed else MIN_RSSI_DBM
+    centered = np.where(mask > 0, rssi_vals - mean_obs, 0.0)
+    return np.concatenate([rssi_vals, centered, mask])
+
+
+def compute_spot_offset(ref_rssi: dict[str, float], target_rssi: dict[str, float]) -> float | None:
+    """Compute median RSSI offset (target - ref) across shared scanners at a single spot."""
+    common = sorted(set(ref_rssi) & set(target_rssi))
+    if not common:
+        return None
+    diffs = [float(target_rssi[s]) - float(ref_rssi[s]) for s in common]
+    return round(float(statistics.median(diffs)), 2)
 
 
 class ZoneNeuralModel:
-    """Regularized 2-layer MLP classifier + per-zone OOD distance guard."""
+    """Regularized 2-layer MLP classifier + masked per-zone OOD distance guard."""
 
     def __init__(self, zones: dict[str, dict[str, Any]]) -> None:
         self.receivers: list[str] = []
@@ -68,10 +83,18 @@ class ZoneNeuralModel:
         self.b2: np.ndarray | None = None
         self._fit(zones)
 
+    @staticmethod
+    def _sample_rssi(sample: Any) -> dict[str, float] | None:
+        if not isinstance(sample, dict):
+            return None
+        r = sample.get("rssi")
+        return r if isinstance(r, dict) and r else None
+
     def _fit(self, zones: dict[str, dict[str, Any]]) -> None:
         non_empty = {
-            z: zd for z, zd in zones.items()
-            if any(isinstance(s, dict) and s.get("distances") for s in (zd.get("samples") or []))
+            z: zd
+            for z, zd in zones.items()
+            if any(self._sample_rssi(s) for s in (zd.get("samples") or []))
         }
         if not non_empty:
             return
@@ -79,8 +102,9 @@ class ZoneNeuralModel:
         rec_set: set[str] = set()
         for zd in non_empty.values():
             for s in zd.get("samples") or []:
-                if isinstance(s, dict) and s.get("distances"):
-                    rec_set.update(s["distances"].keys())
+                rmap = self._sample_rssi(s)
+                if rmap:
+                    rec_set.update(rmap.keys())
         self.receivers = sorted(rec_set)
         if not self.receivers:
             return
@@ -90,15 +114,18 @@ class ZoneNeuralModel:
         labels: list[int] = []
         for zi, zname in enumerate(self.zone_names):
             for s in non_empty[zname].get("samples") or []:
-                dists = s.get("distances") if isinstance(s, dict) else None
-                if dists:
-                    rows.append(_featurize(dists, self.receivers))
+                rmap = self._sample_rssi(s)
+                if rmap:
+                    rows.append(_featurize(rmap, self.receivers))
                     labels.append(zi)
 
         X_raw = np.vstack(rows)
         y = np.array(labels, dtype=int)
         self.mean = np.mean(X_raw, axis=0)
-        self.std = np.maximum(np.std(X_raw, axis=0), 0.15)
+        # Floor std for dBm features (~3.0 dB) and mask features (0.15)
+        n_rec = len(self.receivers)
+        min_std = np.concatenate([np.full(2 * n_rec, 3.0), np.full(n_rec, 0.15)])
+        self.std = np.maximum(np.std(X_raw, axis=0), min_std)
         X = (X_raw - self.mean) / self.std
 
         for zi, zname in enumerate(self.zone_names):
@@ -166,23 +193,39 @@ class ZoneNeuralModel:
 
     def predict(
         self,
-        live_distances: dict[str, float],
+        live_rssi: dict[str, float],
         *,
-        unknown_threshold: float = DEFAULT_UNKNOWN_DIST,
+        online_scanners: set[str] | None = None,
+        unknown_threshold: float = DEFAULT_UNKNOWN_THRESHOLD,
+        device_offset: float = 0.0,
     ) -> dict[str, Any]:
-        if not self.receivers or not self.zone_names or not live_distances:
+        if not self.receivers or not self.zone_names or not live_rssi:
             return {"zone": "unknown", "confidence": 0.0, "min_dist": float("inf"), "scores": {}}
 
-        if not (live_distances.keys() & set(self.receivers)):
+        if not (live_rssi.keys() & set(self.receivers)):
             return {"zone": "unknown", "confidence": 0.0, "min_dist": float("inf"), "scores": {}}
-
-        x_raw = _featurize(live_distances, self.receivers)
-        x = (x_raw - self.mean) / self.std
 
         n_rec = len(self.receivers)
-        inv_sqrt_n = 1.0 / math.sqrt(n_rec)
+        if online_scanners is None:
+            active = np.ones(n_rec, dtype=bool)
+        else:
+            active = np.array([(r in online_scanners or r in live_rssi) for r in self.receivers], dtype=bool)
+            if not np.any(active):
+                return {"zone": "unknown", "confidence": 0.0, "min_dist": float("inf"), "scores": {}}
+
+        # Center only over active scanners, and zero-out offline scanner dimensions after standardization
+        active_live = {r: live_rssi[r] for i, r in enumerate(self.receivers) if active[i] and r in live_rssi}
+        x_raw = _featurize(active_live, self.receivers, device_offset=device_offset)
+        x = (x_raw - self.mean) / self.std
+
+        if not np.all(active):
+            full_mask = np.concatenate([active, active, active])
+            x = np.where(full_mask, x, 0.0)
+
+        active_count = int(np.sum(active))
+        inv_sqrt_n = 1.0 / math.sqrt(max(1, active_count))
         dists = {
-            z: float(np.linalg.norm(x[:n_rec] - c[:n_rec]) * inv_sqrt_n)
+            z: float(np.linalg.norm((x[:n_rec] - c[:n_rec])[active]) * inv_sqrt_n)
             for z, c in self.zone_centroids.items()
         }
         min_dist = min(dists.values())
@@ -220,11 +263,18 @@ class ZoneNeuralModel:
 
 def classify_sample(
     zones: dict[str, dict[str, Any]],
-    live_distances: dict[str, float],
+    live_rssi: dict[str, float],
     *,
-    unknown_threshold: float = DEFAULT_UNKNOWN_DIST,
+    online_scanners: set[str] | None = None,
+    unknown_threshold: float = DEFAULT_UNKNOWN_THRESHOLD,
+    device_offset: float = 0.0,
 ) -> dict[str, Any]:
-    return ZoneNeuralModel(zones).predict(live_distances, unknown_threshold=unknown_threshold)
+    return ZoneNeuralModel(zones).predict(
+        live_rssi,
+        online_scanners=online_scanners,
+        unknown_threshold=unknown_threshold,
+        device_offset=device_offset,
+    )
 
 
 class FingerprintTracker:
@@ -255,11 +305,18 @@ class FingerprintTracker:
         self,
         entity: str,
         zones: dict[str, dict[str, Any]],
-        live_distances: dict[str, float],
+        live_rssi: dict[str, float],
         *,
-        unknown_threshold: float = DEFAULT_UNKNOWN_DIST,
+        online_scanners: set[str] | None = None,
+        unknown_threshold: float = DEFAULT_UNKNOWN_THRESHOLD,
+        device_offset: float = 0.0,
     ) -> dict[str, Any]:
-        raw = self.get_model(zones).predict(live_distances, unknown_threshold=unknown_threshold)
+        raw = self.get_model(zones).predict(
+            live_rssi,
+            online_scanners=online_scanners,
+            unknown_threshold=unknown_threshold,
+            device_offset=device_offset,
+        )
         valid_zones = set(zones.keys())
 
         incumbent = self._incumbent.get(entity)
@@ -336,7 +393,7 @@ def zone_quality(
     if n == 0:
         return {"samples": 0, "receivers": 0, "accuracy": 0.0, "rating": "uncalibrated"}
 
-    receivers = {r for s in samples for r in (s.get("distances") or {})}
+    receivers = {r for s in samples for r in (s.get("rssi") or {})}
     if len(zones) >= 2:
         if model is None:
             model = ZoneNeuralModel(zones)
@@ -344,11 +401,11 @@ def zone_quality(
         correct = 0
         tested = 0
         for idx in range(0, n, step):
-            dists = (samples[idx] or {}).get("distances") or {}
-            if not dists:
+            rmap = (samples[idx] or {}).get("rssi") or {}
+            if not rmap:
                 continue
             tested += 1
-            if model.predict(dists)["zone"] == zone_name:
+            if model.predict(rmap)["zone"] == zone_name:
                 correct += 1
         acc = round(correct / tested, 3) if tested > 0 else 1.0
     else:
@@ -399,24 +456,31 @@ class WalkSessionManager:
         self._sessions[dev_clean] = session
         return self._public_session(session, now)
 
-    def record(self, device: str, distances: dict[str, float], *, now: float | None = None) -> bool:
+    def record(
+        self,
+        device: str,
+        rssi_map: dict[str, float],
+        *,
+        now: float | None = None,
+        device_offset: float = 0.0,
+    ) -> bool:
         session = self._sessions.get(device)
-        if not session or not distances:
+        if not session or not rssi_map:
             return False
         now = time.time() if now is None else now
         if now - session["last_sample_at"] < MIN_SAMPLE_INTERVAL_S:
             return False
         cleaned = {
-            str(r): round(float(d), 3)
-            for r, d in distances.items()
-            if isinstance(d, (int, float)) and math.isfinite(d) and d >= 0
+            str(r): round(_clamp_rssi(float(v) - device_offset), 2)
+            for r, v in rssi_map.items()
+            if isinstance(v, (int, float)) and math.isfinite(v) and v < 0
         }
         if not cleaned:
             return False
-        if session["samples"] and cleaned == session["samples"][-1]["distances"]:
+        if session["samples"] and cleaned == session["samples"][-1]["rssi"]:
             if now - session["last_sample_at"] < 4.0:
                 return False
-        session["samples"].append({"ts": round(now, 2), "device": device, "distances": cleaned})
+        session["samples"].append({"ts": round(now, 2), "device": device, "rssi": cleaned})
         session["last_sample_at"] = now
         return True
 
@@ -432,7 +496,7 @@ class WalkSessionManager:
 
     @staticmethod
     def _public_session(session: dict[str, Any], now: float) -> dict[str, Any]:
-        last_dists = session["samples"][-1]["distances"] if session["samples"] else {}
+        last_rssi = session["samples"][-1]["rssi"] if session["samples"] else {}
         return {
             "zone": session["zone"],
             "device": session["device"],
@@ -441,8 +505,8 @@ class WalkSessionManager:
             "started_at": session["started_at"],
             "elapsed_s": round(max(0.0, now - session["started_at"]), 1),
             "sample_count": len(session["samples"]),
-            "receivers_seen": len({r for s in session["samples"] for r in s["distances"]}),
-            "last_distances": last_dists,
+            "receivers_seen": len({r for s in session["samples"] for r in s["rssi"]}),
+            "last_rssi": last_rssi,
         }
 
 
