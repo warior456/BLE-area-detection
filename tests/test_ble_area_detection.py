@@ -331,8 +331,8 @@ def test_walk_session_debounce_and_person_priority_charging():
 
 
 def test_nearby_per_scanner_rssi_and_pruning():
-    from custom_components.ble_area_detection.ble_scanner import BleScannerEngine, NEARBY_TTL_S
-    from custom_components.ble_area_detection.identity import IdentityResolver
+    from ble_area_detection.ble_scanner import BleScannerEngine, NEARBY_TTL_S
+    from ble_area_detection.identity import IdentityResolver
 
     hass = SimpleNamespace(data={}, config_entries=SimpleNamespace(async_entries=lambda *a, **k: []))
     engine = BleScannerEngine(hass, IdentityResolver(hass))
@@ -365,7 +365,7 @@ def test_nearby_per_scanner_rssi_and_pruning():
 
 
 def test_device_rename_and_ha_entity_rename_sync(monkeypatch):
-    from custom_components.ble_area_detection import sensor as sensor_mod
+    from ble_area_detection import sensor as sensor_mod
 
     ent_updates = []
     dev_updates = []
