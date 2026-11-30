@@ -150,6 +150,21 @@ def sync_tracked_sensors(hass) -> None:
         add_cb(new_sensors, update_before_add=True)
 
 
+def remove_tracked_sensors(hass, entity: str) -> None:
+    """Remove cached sensors and HA entity registry entries for an untracked device."""
+    sensors_cache = hass.data.get(DOMAIN, {}).get("sensors") or {}
+    try:
+        ent_reg = er.async_get(hass)
+    except Exception:
+        ent_reg = None
+    for suffix, _label in SENSOR_KINDS:
+        sensors_cache.pop(f"sensor.{entity}_{suffix}", None)
+        if ent_reg is not None:
+            eid = ent_reg.async_get_entity_id("sensor", DOMAIN, f"{suffix}_{entity}")
+            if eid:
+                ent_reg.async_remove(eid)
+
+
 class BleAreaSensor(SensorEntity):
     """Published area sensor for a tracked BLE device."""
 

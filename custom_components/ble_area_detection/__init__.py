@@ -54,6 +54,7 @@ from .persons import KINDS, PersonTracker
 from .sensor import (
     apply_device_alias,
     ensure_zone_sensors,
+    remove_tracked_sensors,
     sync_tracked_sensors,
     tracked_device_name,
 )
@@ -509,6 +510,8 @@ class BleAreaAPI(HomeAssistantView):
             data["tracked_devices"].pop(key, None)
             data["device_offsets"].pop(key, None)
             await save_data(hass, data)
+            (bucket.get("live") or {}).pop(key, None)
+            remove_tracked_sensors(hass, key)
             if resolver:
                 resolver.sync_tracked_devices(data["tracked_devices"])
             return web.json_response(_state_payload(hass))
@@ -590,6 +593,9 @@ class BleAreaAPI(HomeAssistantView):
                 cur["aggregation_mode"] = cfg_in["aggregation_mode"]
             data["ble_config"] = cur
             await save_data(hass, data)
+            entry = bucket.get("config_entry")
+            if entry is not None and getattr(entry, "options", None):
+                hass.config_entries.async_update_entry(entry, options={**entry.options, **cur})
             return web.json_response(_state_payload(hass))
 
         return web.Response(status=400, text=f"Unknown action: {action}")
