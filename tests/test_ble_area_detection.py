@@ -421,3 +421,20 @@ def test_device_rename_and_ha_entity_rename_sync(monkeypatch):
     pt = PersonTracker(hass)
     info = pt._info({"key": "ibeacon_1_2"}, {}, {}, {})
     assert info["zone"] == "Keuken"
+
+
+def test_aggregate_spot_samples_and_offset():
+    samples_ref = [
+        {"r1": -60.0, "r2": -74.0},
+        {"r1": -62.0, "r2": -76.0},
+        {"r1": -58.0, "r2": -72.0},
+        {"r1": -61.0, "r2": -95.0},  # outlier
+    ]
+    agg_ref = fp.aggregate_spot_samples(samples_ref)
+    assert agg_ref == {"r1": -60.5, "r2": -75.0}
+    agg_target = fp.aggregate_spot_samples([
+        {"r1": -66.0, "r2": -81.0},
+        {"r1": -67.0, "r2": -80.0},
+        {"r1": -66.5, "r2": -81.0},
+    ])
+    assert fp.compute_spot_offset(agg_ref, agg_target) == -6.0

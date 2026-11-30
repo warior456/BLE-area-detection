@@ -119,8 +119,18 @@
     </div>
 
     <div class="card">
-      <h2>Spot Device Normalization</h2>
-      <div class="hint" style="margin-bottom:10px;">Place two devices in the exact same spot to align TX-power differences (e.g. a watch to your calibrated phone).</div>
+      <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+        <h2 style="margin:0;">Spot Device Normalization</h2>
+        <div class="row" style="gap:6px;">
+          <label class="hint" for="spotSamplesInp">Samples:</label>
+          <input type="number" id="spotSamplesInp" value="10" min="3" max="50" style="width:70px;">
+        </div>
+      </div>
+      <div class="hint" style="margin-bottom:10px;">Place two devices in the exact same spot to align TX-power differences (e.g. a watch to your calibrated phone). Captures multiple samples at the spot and takes the median per scanner.</div>
+      <div id="spotCaptureBar" class="confirm-bar" style="margin-top:0; margin-bottom:10px;">
+        <span id="spotCaptureText" style="flex:1;">Capturing spot samples…</span>
+        <button type="button" id="cancelSpotBtn" class="btn btn-sm">Cancel</button>
+      </div>
       <div class="grid">
         <div>
           <label class="lbl">1. Reference Device at Spot</label>
@@ -270,6 +280,7 @@
     let pendingWalk = null;
     let activeConfirmKey = "";
     let editingTrackedKey = "";
+    let lastSpotResultTs = 0;
     let lastSaveSummary = "";
     let pollTimer = null;
     let pollMs = 0;
@@ -363,7 +374,7 @@
         if (!personsDraft) personsDraft = JSON.parse(JSON.stringify((data.persons && data.persons.configured) || {}));
         document.getElementById("savePersonsBtn").disabled = false;
         render();
-        schedulePoll(Boolean((data.sessions || []).length));
+        schedulePoll(Boolean((data.sessions || []).length || data.spot_capture));
       } catch (e) {
         showLoadError(`Connection error (${e && e.message ? e.message : "offline"})… retrying`);
         schedulePoll(false, true);
@@ -382,7 +393,7 @@
       }
       data = await res.json();
       render();
-      schedulePoll(Boolean((data.sessions || []).length));
+      schedulePoll(Boolean((data.sessions || []).length || data.spot_capture));
       return data;
     }
 
@@ -422,9 +433,29 @@
       syncSelect(document.getElementById("spotTargetSel"), devOpts, devKey, devs[1] || devs[0] || "");
 
       const ref = data.spot_reference;
+      const refSamples = ref && ref.sample_count ? ` · ${ref.sample_count} samples` : "";
       document.getElementById("spotRefStatus").textContent = ref && ref.device
-        ? `Reference: ${labelOf(ref.device)} (${Object.keys(ref.rssi || {}).length} scanners)`
+        ? `Reference: ${labelOf(ref.device)} (${Object.keys(ref.rssi || {}).length} scanners${refSamples})`
         : "No reference spot captured.";
+      const spotCap = data.spot_capture;
+      const spotBar = document.getElementById("spotCaptureBar");
+      document.getElementById("setSpotRefBtn").disabled = Boolean(spotCap);
+      document.getElementById("calibrateSpotBtn").disabled = Boolean(spotCap);
+      if (spotCap) {
+        const what = spotCap.mode === "ref" ? "reference spot" : "target offset";
+        document.getElementById("spotCaptureText").innerHTML =
+          `Capturing ${what} for <b>${esc(labelOf(spotCap.device))}</b>: <b>${spotCap.collected}/${spotCap.target}</b> samples…`;
+        spotBar.style.display = "flex";
+      } else {
+        spotBar.style.display = "none";
+      }
+      const spotRes = data.spot_last_result;
+      if (spotRes && spotRes.ts && spotRes.ts !== lastSpotResultTs) {
+        lastSpotResultTs = spotRes.ts;
+        if (spotRes.error) toast(spotRes.error);
+        else if (spotRes.mode === "ref") toast(`Reference spot captured (${spotRes.samples} samples, ${spotRes.scanners} scanners).`);
+        else if (spotRes.mode === "target" && spotRes.offset != null) toast(`Aligned offset: ${spotRes.offset > 0 ? "+" : ""}${spotRes.offset} dB (${spotRes.samples} samples).`);
+      }
       const offs = Object.entries(data.device_offsets || {});
       document.getElementById("spotOffsetsList").innerHTML = offs.length
         ? offs.map(([k, v]) => `<span class="tag">${esc(labelOf(k))}: ${v > 0 ? "+" : ""}${v} dB <button type="button" class="btn btn-sm" data-clear-offset="${esc(k)}" style="padding:0 5px;margin-left:4px;">✕</button></span>`).join(" ")
@@ -767,14 +798,19 @@
 
     document.getElementById("setSpotRefBtn").addEventListener("click", async () => {
       const device = document.getElementById("spotRefSel").value;
+      const samples = Number(document.getElementById("spotSamplesInp").value || 10);
       if (!device) return toast("Select a reference device.");
-      if (await postAction({ action: "set_spot_reference", device })) toast("Reference spot captured.");
+      await postAction({ action: "set_spot_reference", device, samples });
     });
     document.getElementById("calibrateSpotBtn").addEventListener("click", async () => {
       const device = document.getElementById("spotTargetSel").value;
+      const samples = Number(document.getElementById("spotSamplesInp").value || 10);
       if (!device) return toast("Select a target device.");
-      const res = await postAction({ action: "calibrate_spot_offset", device });
-      if (res && res.offset != null) toast(`Aligned offset: ${res.offset > 0 ? "+" : ""}${res.offset} dB`);
+      await postAction({ action: "calibrate_spot_offset", device, samples });
+    });
+    document.getElementById("cancelSpotBtn").addEventListener("click", async () => {
+      await postAction({ action: "cancel_spot_capture" });
+      toast("Spot capture cancelled.");
     });
     document.getElementById("spotOffsetsList").addEventListener("click", async (e) => {
       const btn = e.target.closest("[data-clear-offset]");

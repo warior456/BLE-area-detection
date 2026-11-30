@@ -67,6 +67,22 @@ def compute_spot_offset(ref_rssi: dict[str, float], target_rssi: dict[str, float
     return round(float(statistics.median(diffs)), 2)
 
 
+def aggregate_spot_samples(samples: list[dict[str, float]]) -> dict[str, float]:
+    """Aggregate multiple spot RSSI snapshots using per-scanner median."""
+    by_scanner: dict[str, list[float]] = {}
+    for sample in samples:
+        if not isinstance(sample, dict):
+            continue
+        for scanner, val in sample.items():
+            if isinstance(val, (int, float)):
+                by_scanner.setdefault(str(scanner), []).append(float(val))
+    return {
+        scanner: round(float(statistics.median(vals)), 2)
+        for scanner, vals in by_scanner.items()
+        if vals
+    }
+
+
 class ZoneNeuralModel:
     """Regularized 2-layer MLP classifier + masked per-zone OOD distance guard."""
 

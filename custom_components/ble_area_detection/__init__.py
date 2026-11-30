@@ -40,6 +40,7 @@ from .fingerprinting import (
     DEFAULT_FLOOR_NAME,
     FingerprintTracker,
     WalkSessionManager,
+    aggregate_spot_samples,
     compute_spot_offset,
     merge_walk_samples,
     zone_quality,
@@ -293,6 +294,17 @@ def _state_payload(hass) -> dict:
         "device_aliases": aliases,
         "device_offsets": offsets,
         "spot_reference": data.get("spot_reference"),
+        "spot_capture": (
+            {
+                "mode": bucket["spot_capture"]["mode"],
+                "device": bucket["spot_capture"]["device"],
+                "collected": len(bucket["spot_capture"]["samples"]),
+                "target": bucket["spot_capture"]["target"],
+            }
+            if bucket.get("spot_capture")
+            else None
+        ),
+        "spot_last_result": bucket.get("spot_last_result"),
         "needs_recalibration": needs_recalibration,
         "sessions": mgr.status() if mgr else [],
         "pending_walks": pending_walks,
@@ -519,12 +531,25 @@ class BleAreaAPI(HomeAssistantView):
         if action == "set_spot_reference":
             dev = str(body.get("device") or "").strip()
             if not dev:
+                bucket.pop("spot_capture", None)
                 data = copy.deepcopy(get_data(hass))
                 data["spot_reference"] = None
                 await save_data(hass, data)
                 return web.json_response(_state_payload(hass))
             if not engine:
                 return web.Response(status=503, text="Scanner engine not ready")
+            target_samples = max(1, min(50, int(body.get("samples") or 10)))
+            if target_samples > 1:
+                bucket["spot_last_result"] = None
+                bucket["spot_capture"] = {
+                    "mode": "ref",
+                    "device": dev,
+                    "target": target_samples,
+                    "samples": [],
+                    "last_fp": None,
+                    "last_mono": 0.0,
+                }
+                return web.json_response(_state_payload(hass))
             cfg = _effective_ble_config(hass)
             rssi = engine.get_device_rssi(
                 dev,
@@ -535,7 +560,7 @@ class BleAreaAPI(HomeAssistantView):
             if not rssi:
                 return web.Response(status=400, text="No live signal for reference device at this spot")
             data = copy.deepcopy(get_data(hass))
-            data["spot_reference"] = {"device": dev, "rssi": rssi, "ts": time.time()}
+            data["spot_reference"] = {"device": dev, "rssi": rssi, "sample_count": 1, "ts": time.time()}
             await save_data(hass, data)
             return web.json_response(_state_payload(hass))
 
@@ -549,6 +574,18 @@ class BleAreaAPI(HomeAssistantView):
                 return web.Response(status=400, text="Set a reference device at the spot first")
             if not engine:
                 return web.Response(status=503, text="Scanner engine not ready")
+            target_samples = max(1, min(50, int(body.get("samples") or 10)))
+            if target_samples > 1:
+                bucket["spot_last_result"] = None
+                bucket["spot_capture"] = {
+                    "mode": "target",
+                    "device": dev,
+                    "target": target_samples,
+                    "samples": [],
+                    "last_fp": None,
+                    "last_mono": 0.0,
+                }
+                return web.json_response(_state_payload(hass))
             cfg = _effective_ble_config(hass)
             rssi = engine.get_device_rssi(
                 dev,
@@ -564,6 +601,10 @@ class BleAreaAPI(HomeAssistantView):
             data["device_offsets"][dev] = offset
             await save_data(hass, data)
             return web.json_response({"offset": offset, **_state_payload(hass)})
+
+        if action == "cancel_spot_capture":
+            bucket.pop("spot_capture", None)
+            return web.json_response(_state_payload(hass))
 
         if action == "clear_spot_offset":
             dev = str(body.get("device") or "").strip()
@@ -675,12 +716,70 @@ async def _tracking_loop(hass: HomeAssistant) -> None:
                     _update_sensor_state(hass, f"sensor.{dev}_ble_nearest_area", nearest)
                 else:
                     live[dev] = {"zone": "unknown", "conf": 0.0, "updated": now_ts}
+
+            spot_cap = bucket.get("spot_capture")
+            if spot_cap:
+                sdev = spot_cap["device"]
+                sample_win = min(DEFAULT_WALK_SAMPLE_WINDOW_S, smooth_win)
+                s_rssi = engine.get_device_rssi(
+                    sdev,
+                    window_s=sample_win,
+                    stale_timeout=stale_timeout,
+                    aggregation_mode=agg_mode,
+                    now_mono=now_mono,
+                )
+                if s_rssi:
+                    fp_sig = tuple(sorted((k, round(float(v), 1)) for k, v in s_rssi.items()))
+                    if fp_sig != spot_cap["last_fp"] or (now_mono - spot_cap["last_mono"]) >= 1.0:
+                        spot_cap["samples"].append(s_rssi)
+                        spot_cap["last_fp"] = fp_sig
+                        spot_cap["last_mono"] = now_mono
+                if len(spot_cap["samples"]) >= spot_cap["target"]:
+                    agg_rssi = aggregate_spot_samples(spot_cap["samples"])
+                    data_upd = copy.deepcopy(get_data(hass))
+                    if spot_cap["mode"] == "ref":
+                        data_upd["spot_reference"] = {
+                            "device": sdev,
+                            "rssi": agg_rssi,
+                            "sample_count": len(spot_cap["samples"]),
+                            "ts": now_ts,
+                        }
+                        await save_data(hass, data_upd)
+                        bucket["spot_last_result"] = {
+                            "mode": "ref",
+                            "device": sdev,
+                            "samples": len(spot_cap["samples"]),
+                            "scanners": len(agg_rssi),
+                            "ts": now_ts,
+                        }
+                    else:
+                        ref = data_upd.get("spot_reference") or {}
+                        offset = compute_spot_offset(ref.get("rssi") or {}, agg_rssi)
+                        if offset is None:
+                            bucket["spot_last_result"] = {
+                                "mode": "target",
+                                "device": sdev,
+                                "error": "No overlapping scanners between reference and target device",
+                                "ts": now_ts,
+                            }
+                        else:
+                            data_upd["device_offsets"][sdev] = offset
+                            await save_data(hass, data_upd)
+                            bucket["spot_last_result"] = {
+                                "mode": "target",
+                                "device": sdev,
+                                "offset": offset,
+                                "samples": len(spot_cap["samples"]),
+                                "ts": now_ts,
+                            }
+                    bucket.pop("spot_capture", None)
         except asyncio.CancelledError:
             raise
         except Exception as e:
             _LOGGER.warning("BLE Area tracking tick failed: %s", e)
 
-        interval = float(cfg["walk_poll_interval"]) if mgr.status() else float(cfg["poll_interval"])
+        fast_poll = bool(mgr.status() or bucket.get("spot_capture"))
+        interval = float(cfg["walk_poll_interval"]) if fast_poll else float(cfg["poll_interval"])
         await asyncio.sleep(max(0.1, interval))
 
 
