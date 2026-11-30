@@ -103,7 +103,11 @@ class PersonTracker:
         data = get_data(self.hass)
         raw_to_slug, slug_to_raw = {}, {}
         live_map = self.hass.data.get(DOMAIN, {}).get("live") or {}
-        keys = set(live_map.keys()) | set((data.get("device_aliases") or {}).keys())
+        keys = (
+            set(live_map.keys())
+            | set((data.get("device_aliases") or {}).keys())
+            | set((data.get("tracked_devices") or {}).keys())
+        )
         for raw in keys:
             alias = resolve_device_alias(self.hass, raw)
             if alias:
@@ -125,9 +129,20 @@ class PersonTracker:
         sensor_key = raw_to_slug.get(key, key)
 
         zone = None
+        try:
+            from homeassistant.helpers import entity_registry as er
+
+            reg_eid = er.async_get(self.hass).async_get_entity_id("sensor", DOMAIN, f"ble_area_{raw_key}")
+            if reg_eid:
+                st = self.hass.states.get(reg_eid)
+                if st and st.state not in ("unknown", "unavailable", ""):
+                    zone = st.state
+        except Exception:
+            pass
+
         sensors_cache = self.hass.data.get(DOMAIN, {}).get("sensors") or {}
         ent = sensors_cache.get(f"sensor.{key}_ble_area") or sensors_cache.get(f"sensor.{raw_key}_ble_area")
-        if ent is not None:
+        if zone is None and ent is not None:
             st = self.hass.states.get(ent.entity_id)
             val = st.state if st else getattr(ent, "_state", None)
             if val not in (None, "unknown", "unavailable", ""):

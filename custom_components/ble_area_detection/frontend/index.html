@@ -252,6 +252,7 @@
     let personsDraft = null;
     let pendingWalk = null;
     let activeConfirmKey = "";
+    let editingTrackedKey = "";
     let lastSaveSummary = "";
     let pollTimer = null;
     let pollMs = 0;
@@ -522,12 +523,31 @@
         : '<span class="hint">No Private BLE Device entries found in Home Assistant.</span>';
 
       const tracked = Object.values(data.tracked_devices || {});
-      document.getElementById("trackedList").innerHTML = tracked.length
-        ? tracked.map((t) => `<div class="zrow">
-            <div><b>${esc(labelOf(t.key))}</b> <span class="tag">${esc(t.type)}</span></div>
-            <button type="button" class="btn btn-sm" data-untrack="${esc(t.key)}">Untrack</button>
-          </div>`).join("")
-        : '<span class="hint">No devices tracked yet.</span>';
+      const trackedHost = document.getElementById("trackedList");
+      if (!trackedHost.contains(document.activeElement) || document.activeElement.id !== "trackedRenameInp") {
+        trackedHost.innerHTML = tracked.length
+          ? tracked.map((t) => {
+              const isEditing = editingTrackedKey === t.key;
+              return `<div class="zrow" style="flex-wrap:wrap; gap:8px;">
+                <div style="flex:1; min-width:180px;"><b>${esc(labelOf(t.key))}</b> <span class="tag">${esc(t.type)}</span> <span class="hint">${esc(t.key)}</span></div>
+                ${isEditing
+                  ? `<div class="row" style="flex:1; min-width:220px;">
+                      <input type="text" id="trackedRenameInp" value="${esc(labelOf(t.key))}" placeholder="Friendly name" style="flex:1; min-width:120px;">
+                      <button type="button" class="btn btn-primary btn-sm" data-save-tracked-rename="${esc(t.key)}">Save</button>
+                      <button type="button" class="btn btn-sm" data-cancel-tracked-rename="1">Cancel</button>
+                    </div>`
+                  : `<div class="row">
+                      <button type="button" class="btn btn-sm" data-rename-tracked="${esc(t.key)}">Rename</button>
+                      <button type="button" class="btn btn-sm" data-untrack="${esc(t.key)}">Untrack</button>
+                    </div>`}
+              </div>`;
+            }).join("")
+          : '<span class="hint">No devices tracked yet.</span>';
+        if (editingTrackedKey) {
+          const inp = document.getElementById("trackedRenameInp");
+          if (inp && document.activeElement !== inp) inp.focus();
+        }
+      }
 
       const scanners = data.scanners || [];
       const scannerSel = document.getElementById("nearbyScannerSel");
@@ -749,6 +769,29 @@
       if (btn && await postAction({ action: "track_private_ble", key: btn.dataset.trackPble })) toast("Private BLE device tracked.");
     });
     document.getElementById("trackedList").addEventListener("click", async (e) => {
+      const renBtn = e.target.closest("[data-rename-tracked]");
+      if (renBtn) {
+        editingTrackedKey = renBtn.dataset.renameTracked;
+        render();
+        return;
+      }
+      const cancelBtn = e.target.closest("[data-cancel-tracked-rename]");
+      if (cancelBtn) {
+        editingTrackedKey = "";
+        render();
+        return;
+      }
+      const saveBtn = e.target.closest("[data-save-tracked-rename]");
+      if (saveBtn) {
+        const dev = saveBtn.dataset.saveTrackedRename;
+        const inp = document.getElementById("trackedRenameInp");
+        const alias = inp ? inp.value.trim() : "";
+        editingTrackedKey = "";
+        if (await postAction({ action: "rename_device", device: dev, alias })) {
+          toast(alias ? `Renamed to "${alias}"` : "Alias cleared.");
+        }
+        return;
+      }
       const btn = e.target.closest("[data-untrack]");
       if (btn && await postAction({ action: "untrack_device", device: btn.dataset.untrack })) toast("Device untracked.");
     });

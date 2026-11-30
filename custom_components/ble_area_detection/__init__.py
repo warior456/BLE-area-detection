@@ -776,9 +776,29 @@ async def async_setup_entry(hass: HomeAssistant, entry) -> bool:
         hass, _tracking_loop(hass), name=f"{DOMAIN}_tracking"
     )
 
-    def _on_reg_update(_event):
+    def _on_reg_update(event):
         engine.invalidate_registry_cache()
         resolver.sync_private_ble_entries(hass)
+        if event.event_type == "device_registry_updated" and event.data.get("action") == "update":
+            dev_id = event.data.get("device_id")
+            if dev_id:
+                try:
+                    from homeassistant.helpers import device_registry as dr
+
+                    dev = dr.async_get(hass).async_get(dev_id)
+                    if dev:
+                        for dom, ident in dev.identifiers or ():
+                            if dom == DOMAIN:
+                                cur = get_data(hass)
+                                aliases = cur.get("device_aliases") or {}
+                                ha_user_name = str(dev.name_by_user or "").strip()
+                                if ha_user_name and aliases.get(ident) != ha_user_name:
+                                    updated = copy.deepcopy(cur)
+                                    updated["device_aliases"][ident] = ha_user_name
+                                    hass.async_create_task(save_data(hass, updated))
+                                break
+                except Exception:
+                    pass
 
     for key in ("_dev_reg_unsub", "_area_reg_unsub"):
         old = bucket.pop(key, None)

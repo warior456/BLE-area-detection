@@ -29,8 +29,15 @@ def alias_slug(text: str, fallback: str) -> str:
     return s or fallback
 
 
-def tracked_device_name(hass, entity: str) -> str | None:
-    """Resolve display name from tracked_devices or IdentityResolver."""
+def tracked_device_name(hass, entity: str, *, include_ha_user_name: bool = True) -> str | None:
+    """Resolve display name from HA device registry, tracked_devices, or IdentityResolver."""
+    if include_ha_user_name:
+        try:
+            dev = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, entity)})
+            if dev is not None and getattr(dev, "name_by_user", None):
+                return str(dev.name_by_user).strip()
+        except Exception:
+            pass
     data = get_data(hass)
     tmeta = (data.get("tracked_devices") or {}).get(entity)
     if isinstance(tmeta, dict) and tmeta.get("name"):
@@ -80,7 +87,7 @@ def apply_device_alias(hass, entity: str, alias: str) -> None:
     sensors_cache = hass.data.get(DOMAIN, {}).get("sensors") or {}
 
     clean = str(alias or "").strip()
-    effective = clean or tracked_device_name(hass, entity) or entity
+    effective = clean or tracked_device_name(hass, entity, include_ha_user_name=False) or entity
     target_slug = alias_slug(effective, entity)
 
     for suffix, label in SENSOR_KINDS:
@@ -91,17 +98,19 @@ def apply_device_alias(hass, entity: str, alias: str) -> None:
             cached._attr_name = label
         entry_id = ent_reg.async_get_entity_id("sensor", DOMAIN, uid)
         if entry_id:
-            kwargs = {"name": label}
+            kwargs: dict = {"name": None}
             if entry_id != new_eid:
                 kwargs["new_entity_id"] = new_eid
             try:
                 ent_reg.async_update_entity(entry_id, **kwargs)
+                if cached is not None:
+                    cached.entity_id = new_eid
             except ValueError:
-                ent_reg.async_update_entity(entry_id, name=label)
+                ent_reg.async_update_entity(entry_id, name=None)
 
     dev = dev_reg.async_get_device(identifiers={(DOMAIN, entity)})
     if dev is not None:
-        dev_reg.async_update_device(dev.id, name=effective)
+        dev_reg.async_update_device(dev.id, name=effective, name_by_user=None)
 
 
 def get_tracked_device_keys(hass) -> list[str]:

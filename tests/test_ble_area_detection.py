@@ -362,3 +362,62 @@ def test_nearby_per_scanner_rssi_and_pruning():
     assert nearby_later[0]["rssi"] == -80
     assert nearby_later[0]["scanner"] == "proxy_kitchen"
     assert nearby_later[0]["scanner_rssi"] == {"proxy_kitchen": -80}
+
+
+def test_device_rename_and_ha_entity_rename_sync(monkeypatch):
+    from custom_components.ble_area_detection import sensor as sensor_mod
+
+    ent_updates = []
+    dev_updates = []
+    fake_ent_map = {("sensor", "ble_area_detection", "ble_area_ibeacon_1_2"): "sensor.ibeacon_1_2_ble_area",
+                    ("sensor", "ble_area_detection", "ble_nearest_area_ibeacon_1_2"): "sensor.ibeacon_1_2_ble_nearest_area"}
+    fake_dev = SimpleNamespace(id="dev_1", name="Old Name", name_by_user="HA Custom Name")
+
+    class _EntReg:
+        def async_get_entity_id(self, domain, plat, uid):
+            return fake_ent_map.get((domain, plat, uid))
+
+        def async_update_entity(self, eid, **kwargs):
+            ent_updates.append((eid, kwargs))
+            if "new_entity_id" in kwargs:
+                for k, v in list(fake_ent_map.items()):
+                    if v == eid:
+                        fake_ent_map[k] = kwargs["new_entity_id"]
+
+    class _DevReg:
+        def async_get_device(self, identifiers=None):
+            return fake_dev
+
+        def async_update_device(self, did, **kwargs):
+            dev_updates.append((did, kwargs))
+            if "name" in kwargs:
+                fake_dev.name = kwargs["name"]
+            if "name_by_user" in kwargs:
+                fake_dev.name_by_user = kwargs["name_by_user"]
+
+    monkeypatch.setattr(sensor_mod.er, "async_get", lambda hass: _EntReg(), raising=False)
+    monkeypatch.setattr(sensor_mod.dr, "async_get", lambda hass: _DevReg(), raising=False)
+
+    cached_area = SimpleNamespace(entity_id="sensor.ibeacon_1_2_ble_area", _attr_name="Area", _state="Bureau")
+    hass = SimpleNamespace(
+        states=SimpleNamespace(get=lambda eid: SimpleNamespace(state="Keuken", attributes={}) if eid == "sensor.custom_ha_eid" else None),
+        data={"ble_area_detection": {
+            "data": {"tracked_devices": {"ibeacon_1_2": {"key": "ibeacon_1_2", "name": "iBeacon 1:2"}}, "device_aliases": {}},
+            "sensors": {"sensor.ibeacon_1_2_ble_area": cached_area},
+        }},
+    )
+
+    # 1. HA device rename (name_by_user) is picked up by tracked_device_name
+    assert sensor_mod.tracked_device_name(hass, "ibeacon_1_2") == "HA Custom Name"
+
+    # 2. Renaming in integration updates HA entity IDs, clears pinned entity name, and updates device name
+    sensor_mod.apply_device_alias(hass, "ibeacon_1_2", "Matteo Keys")
+    assert ("sensor.ibeacon_1_2_ble_area", {"name": None, "new_entity_id": "sensor.matteo_keys_ble_area"}) in ent_updates
+    assert cached_area.entity_id == "sensor.matteo_keys_ble_area"
+    assert ("dev_1", {"name": "Matteo Keys", "name_by_user": None}) in dev_updates
+
+    # 3. If user renames entity_id in HA to sensor.custom_ha_eid, PersonTracker still reads it
+    fake_ent_map[("sensor", "ble_area_detection", "ble_area_ibeacon_1_2")] = "sensor.custom_ha_eid"
+    pt = PersonTracker(hass)
+    info = pt._info({"key": "ibeacon_1_2"}, {}, {}, {})
+    assert info["zone"] == "Keuken"
