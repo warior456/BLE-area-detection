@@ -202,22 +202,26 @@
     </div>
 
     <div class="card">
-      <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+      <div class="row" style="justify-content:space-between; margin-bottom:6px;">
         <h2 style="margin:0;">Polling &amp; Signal Settings</h2>
         <button type="button" id="saveBleCfgBtn" class="btn btn-primary btn-sm">Save Settings</button>
       </div>
+      <div class="hint" style="margin-bottom:10px;">Defaults work well for most homes. Only tune these if room switching feels laggy, flickers, or reports <code>unknown</code> too often.</div>
       <div class="grid">
         <div>
           <label class="lbl">Normal Poll (s)</label>
           <input type="number" id="cfgPoll" value="1" step="0.25" min="0.25" max="10">
+          <div class="hint" style="margin-top:3px;">Default <code>1.0s</code>. Lower (<code>0.5s</code>) for faster transitions; raise (<code>2–3s</code>) to reduce CPU.</div>
         </div>
         <div>
           <label class="lbl">Walk Learning Poll (s)</label>
           <input type="number" id="cfgWalkPoll" value="0.25" step="0.05" min="0.1" max="2">
+          <div class="hint" style="margin-top:3px;">Default <code>0.25s</code>. Keep fast during walks so every corner of a room is sampled.</div>
         </div>
         <div>
           <label class="lbl">Smoothing Window (s)</label>
           <input type="number" id="cfgSmooth" value="3" step="0.5" min="0.5" max="15">
+          <div class="hint" style="margin-top:3px;">Default <code>3.0s</code>. Lower (<code>1.5–2s</code>) if updates feel laggy; raise (<code>4–6s</code>) if rooms flicker.</div>
         </div>
         <div>
           <label class="lbl">Packet Aggregation</label>
@@ -225,16 +229,29 @@
             <option value="median">Median (recommended)</option>
             <option value="mean">Mean</option>
           </select>
+          <div class="hint" style="margin-top:3px;"><b>Median</b> ignores RSSI spikes; use <b>Mean</b> only for slow-advertising beacons.</div>
         </div>
         <div>
           <label class="lbl">Stale Timeout (s)</label>
           <input type="number" id="cfgStale" value="25" step="1" min="5" max="120">
+          <div class="hint" style="margin-top:3px;">Default <code>25s</code>. Raise (<code>40–60s</code>) for slow beacons; lower (<code>10–15s</code>) if old rooms linger.</div>
         </div>
         <div>
           <label class="lbl">Unknown Threshold</label>
           <input type="number" id="cfgThresh" value="2.2" step="0.1" min="1" max="6">
+          <div class="hint" style="margin-top:3px;">Default <code>2.2</code>. Lower (<code>1.5–1.8</code>) to reject outside signals; raise (<code>2.6–3.5</code>) if valid rooms show <code>unknown</code>.</div>
         </div>
       </div>
+      <details style="margin-top:10px;">
+        <summary class="hint" style="cursor:pointer; user-select:none;">When should I tune these?</summary>
+        <ul class="hint" style="margin:8px 0 0 18px; padding:0; line-height:1.5;">
+          <li><b>Room switches too slowly:</b> lower <b>Smoothing Window</b> (e.g. <code>1.5–2.0s</code>) and optionally <b>Normal Poll</b> (<code>0.5s</code>).</li>
+          <li><b>Area flickers between two rooms while sitting still:</b> raise <b>Smoothing Window</b> (<code>4–6s</code>), keep <b>Median</b>, or re-walk the boundary.</li>
+          <li><b>Device shows <code>unknown</code> in a calibrated room:</b> raise <b>Unknown Threshold</b> slightly (<code>2.5–3.0</code>), or re-walk / align TX offset if using a different device.</li>
+          <li><b>Device still matches a room after leaving home:</b> lower <b>Stale Timeout</b> (<code>12–15s</code>) or lower <b>Unknown Threshold</b> (<code>1.7–2.0</code>).</li>
+          <li><b>Slow beacon (advertises every 5–10s):</b> raise <b>Stale Timeout</b> (<code>40–60s</code>) and try <b>Mean</b> aggregation.</li>
+        </ul>
+      </details>
     </div>
   </div>
   <div id="toast" class="toast"></div>
