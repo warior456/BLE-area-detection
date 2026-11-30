@@ -3,7 +3,7 @@
 Room-level Bluetooth presence for Home Assistant — **no floor plan required**.
 
 Instead of drawing rooms on a map or placing receivers on coordinates, you simply walk around each room for ~50–240 seconds with your phone or smartwatch. **BLE Area Detection** learns the Bluetooth signal fingerprint of each room from your [Bermuda](https://github.com/agittins/bermuda) receivers and tells Home Assistant which room each device and person is in.
-if you have don't have many sensors you should set your ble transmitter to at least medium for good accuracy
+if you have don't have many sensors you should set your ble transmitter in the settings of your app to at least medium for good accuracy
 
 ---
 
