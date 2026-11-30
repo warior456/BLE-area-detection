@@ -52,7 +52,7 @@
 <body>
   <div class="wrap">
     <div id="legacyWarn" class="warn-box" style="display:none;">
-      <strong>Re-calibration needed:</strong> BLE Area Detection now uses Home Assistant's native Bluetooth scanners directly. Your previous meter-based room calibrations were archived safely—please re-walk each room below.
+      <strong>Re-calibration needed:</strong> BLE Area Detection now uses Home Assistant's native Bluetooth scanners directly. Your room names were preserved—please re-walk each room below.
     </div>
 
     <div class="card">
@@ -89,10 +89,24 @@
         <button type="button" id="stopBtn" class="btn" disabled>Stop &amp; Save Walk</button>
       </div>
       <div id="walkConfirmBar" class="confirm-bar">
-        <span id="walkConfirmText"></span>
+        <div style="flex:1; min-width:240px;">
+          <div id="walkConfirmText" style="margin-bottom:8px;"></div>
+          <div class="grid">
+            <div>
+              <label class="lbl">Save to Area / Zone</label>
+              <select id="confirmZoneSel"></select>
+              <input type="text" id="confirmZoneInput" placeholder="Custom area name" style="margin-top:6px; display:none;">
+            </div>
+            <div>
+              <label class="lbl">Floor</label>
+              <select id="confirmFloorSel"></select>
+              <input type="text" id="confirmFloorInput" placeholder="Floor name" style="margin-top:6px; display:none;">
+            </div>
+          </div>
+        </div>
         <div class="row">
-          <button type="button" id="walkConfirmGo" class="btn btn-primary btn-sm">Confirm &amp; Start</button>
-          <button type="button" id="walkConfirmCancel" class="btn btn-sm">Cancel</button>
+          <button type="button" id="walkConfirmGo" class="btn btn-primary btn-sm">Confirm &amp; Save</button>
+          <button type="button" id="walkConfirmCancel" class="btn btn-sm">Discard</button>
         </div>
       </div>
       <div id="walkStatus" class="hint" style="margin-top:10px;">Ready to record a walk.</div>
@@ -146,33 +160,39 @@
 
       <h3>Nearby BLE / iBeacons</h3>
       <div class="row" style="margin-bottom:8px;">
-        <label class="hint" for="rssiFilterInp">Min RSSI (dBm):</label>
-        <input type="number" id="rssiFilterInp" value="-90" min="-105" max="-40" style="width:90px;">
+        <input type="text" id="nearbySearch" placeholder="Filter by name, MAC, or iBeacon…" style="flex:1; min-width:180px;">
+        <label class="row" style="gap:4px; font-size:12px; cursor:pointer;">
+          <input type="checkbox" id="ibeaconOnlyChk"> iBeacons only
+        </label>
+        <label class="hint" for="rssiFilterInp">Min RSSI:</label>
+        <input type="number" id="rssiFilterInp" value="-90" min="-105" max="-40" style="width:80px;">
         <button type="button" id="applyFilterBtn" class="btn btn-sm">Apply</button>
       </div>
       <div id="nearbyList" class="hint">Scanning…</div>
 
-      <h3>Add Device Manually</h3>
-      <div class="grid">
-        <div>
-          <label class="lbl">iBeacon (UUID / Major / Minor)</label>
-          <input type="text" id="manUuid" placeholder="UUID (e.g. e2c56db5-dffb-48d2-b060-d0f5a71096e0)">
-          <div class="row" style="margin-top:6px;">
-            <input type="number" id="manMajor" placeholder="Major" min="0" max="65535" style="width:90px;">
-            <input type="number" id="manMinor" placeholder="Minor" min="0" max="65535" style="width:90px;">
-            <input type="text" id="manIbeaconName" placeholder="Name" style="flex:1; min-width:100px;">
-            <button type="button" id="addIbeaconBtn" class="btn btn-primary btn-sm">Add iBeacon</button>
+      <details style="margin-top:12px;">
+        <summary class="hint" style="cursor:pointer; user-select:none;">Add device manually (iBeacon UUID or static MAC)…</summary>
+        <div class="grid" style="margin-top:10px;">
+          <div>
+            <label class="lbl">iBeacon (UUID / Major / Minor)</label>
+            <input type="text" id="manUuid" placeholder="UUID (e.g. e2c56db5-dffb-48d2-b060-d0f5a71096e0)">
+            <div class="row" style="margin-top:6px;">
+              <input type="number" id="manMajor" placeholder="Major" min="0" max="65535" style="width:90px;">
+              <input type="number" id="manMinor" placeholder="Minor" min="0" max="65535" style="width:90px;">
+              <input type="text" id="manIbeaconName" placeholder="Name" style="flex:1; min-width:100px;">
+              <button type="button" id="addIbeaconBtn" class="btn btn-primary btn-sm">Add iBeacon</button>
+            </div>
+          </div>
+          <div>
+            <label class="lbl">Static BLE MAC</label>
+            <input type="text" id="manMac" placeholder="AA:BB:CC:DD:EE:FF">
+            <div class="row" style="margin-top:6px;">
+              <input type="text" id="manMacName" placeholder="Name" style="flex:1; min-width:100px;">
+              <button type="button" id="addMacBtn" class="btn btn-primary btn-sm">Add MAC</button>
+            </div>
           </div>
         </div>
-        <div>
-          <label class="lbl">Static BLE MAC</label>
-          <input type="text" id="manMac" placeholder="AA:BB:CC:DD:EE:FF">
-          <div class="row" style="margin-top:6px;">
-            <input type="text" id="manMacName" placeholder="Name" style="flex:1; min-width:100px;">
-            <button type="button" id="addMacBtn" class="btn btn-primary btn-sm">Add MAC</button>
-          </div>
-        </div>
-      </div>
+      </details>
 
       <h3>Bluetooth Scanners &amp; Proxies</h3>
       <div id="scannersList" class="hint">Loading…</div>
@@ -186,15 +206,15 @@
       <div class="grid">
         <div>
           <label class="lbl">Normal Poll (s)</label>
-          <input type="number" id="cfgPoll" step="0.25" min="0.25" max="10">
+          <input type="number" id="cfgPoll" value="1" step="0.25" min="0.25" max="10">
         </div>
         <div>
           <label class="lbl">Walk Learning Poll (s)</label>
-          <input type="number" id="cfgWalkPoll" step="0.05" min="0.1" max="2">
+          <input type="number" id="cfgWalkPoll" value="0.25" step="0.05" min="0.1" max="2">
         </div>
         <div>
           <label class="lbl">Smoothing Window (s)</label>
-          <input type="number" id="cfgSmooth" step="0.5" min="0.5" max="15">
+          <input type="number" id="cfgSmooth" value="3" step="0.5" min="0.5" max="15">
         </div>
         <div>
           <label class="lbl">Packet Aggregation</label>
@@ -205,11 +225,11 @@
         </div>
         <div>
           <label class="lbl">Stale Timeout (s)</label>
-          <input type="number" id="cfgStale" step="1" min="5" max="120">
+          <input type="number" id="cfgStale" value="25" step="1" min="5" max="120">
         </div>
         <div>
           <label class="lbl">Unknown Threshold</label>
-          <input type="number" id="cfgThresh" step="0.1" min="1" max="6">
+          <input type="number" id="cfgThresh" value="2.2" step="0.1" min="1" max="6">
         </div>
       </div>
     </div>
@@ -347,7 +367,7 @@
     function render() {
       if (!data) return;
       const zones = data.zones || [];
-      document.getElementById("legacyWarn").style.display = (data.legacy_zones_count > 0 && zones.length === 0) ? "block" : "none";
+      document.getElementById("legacyWarn").style.display = data.needs_recalibration ? "block" : "none";
 
       const zSel = document.getElementById("zoneSel");
       const zChoices = data.zone_choices || [];
@@ -389,7 +409,9 @@
         : "No per-device offsets set.";
 
       const sess = (data.sessions || []).find((s) => s.device === dSel.value) || (data.sessions || [])[0] || null;
-      document.getElementById("startBtn").disabled = Boolean(sess);
+      const pendMap = data.pending_walks || {};
+      const pend = pendMap[dSel.value] || Object.values(pendMap)[0] || null;
+      document.getElementById("startBtn").disabled = Boolean(sess || pend);
       document.getElementById("stopBtn").disabled = !sess;
       const ws = document.getElementById("walkStatus");
       if (sess) {
@@ -399,6 +421,31 @@
           + (dt ? `<br>${esc(dt)}` : "");
       } else {
         ws.textContent = lastSaveSummary || "Ready to record a walk.";
+      }
+
+      const cbar = document.getElementById("walkConfirmBar");
+      if (pend) {
+        pendingWalk = pend;
+        document.getElementById("walkConfirmText").innerHTML =
+          `Recorded <b>${pend.sample_count} samples</b> (${pend.receivers_seen} scanners) using <b>${esc(labelOf(pend.device))}</b>. Confirm or pick another area:`;
+        const czSel = document.getElementById("confirmZoneSel");
+        const cfSel = document.getElementById("confirmFloorSel");
+        syncSelect(czSel, zHtml, "c:" + zChoices.map((c) => `${c.name}:${c.source}`).join("|") + ":" + pend.zone, pend.zone);
+        if (![...czSel.options].some((o) => o.value === pend.zone)) {
+          czSel.value = "__custom__";
+          document.getElementById("confirmZoneInput").value = pend.zone;
+        }
+        document.getElementById("confirmZoneInput").style.display = czSel.value === "__custom__" ? "" : "none";
+        syncSelect(cfSel, fHtml, "c:" + floors.join("|") + ":" + pend.floor, pend.floor);
+        if (![...cfSel.options].some((o) => o.value === pend.floor)) {
+          cfSel.value = "__custom__";
+          document.getElementById("confirmFloorInput").value = pend.floor;
+        }
+        document.getElementById("confirmFloorInput").style.display = cfSel.value === "__custom__" ? "" : "none";
+        cbar.style.display = "flex";
+      } else {
+        pendingWalk = null;
+        cbar.style.display = "none";
       }
 
       document.getElementById("liveMatch").innerHTML = Object.entries(liveMap).map(([d, info]) => {
@@ -450,13 +497,28 @@
           </div>`).join("")
         : '<span class="hint">No devices tracked yet.</span>';
 
-      const nearby = data.nearby_devices || [];
+      const nearbyAll = data.nearby_devices || [];
+      const q = (document.getElementById("nearbySearch").value || "").trim().toLowerCase();
+      const ibOnly = document.getElementById("ibeaconOnlyChk").checked;
+      const nearby = nearbyAll.filter((n) => {
+        if (ibOnly && n.type !== "ibeacon") return false;
+        if (!q) return true;
+        return (
+          String(n.name || "").toLowerCase().includes(q)
+          || String(n.mac || "").toLowerCase().includes(q)
+          || String(n.uuid || "").toLowerCase().includes(q)
+          || `${n.major}:${n.minor}`.includes(q)
+        );
+      });
       document.getElementById("nearbyList").innerHTML = nearby.length
-        ? nearby.slice(0, 20).map((n) => `<div class="zrow">
-            <div><b>${esc(n.name)}</b> <span class="tag">${esc(n.type)}</span> <span class="hint">${n.rssi} dBm · ${esc(n.mac)}</span></div>
-            <button type="button" class="btn btn-sm" data-track-nearby="${esc(n.key)}">Track</button>
-          </div>`).join("")
-        : '<span class="hint">No nearby untracked devices above filter.</span>';
+        ? nearby.slice(0, 25).map((n) => {
+            const extra = n.type === "ibeacon" ? ` · ${n.major}:${n.minor}` : "";
+            return `<div class="zrow">
+              <div><b>${esc(n.name)}</b> <span class="tag">${esc(n.type)}</span> <span class="hint">${n.rssi} dBm · ${esc(n.mac)}${esc(extra)}</span></div>
+              <button type="button" class="btn btn-primary btn-sm" data-track-nearby="${esc(n.key)}">Track</button>
+            </div>`;
+          }).join("")
+        : '<span class="hint">No nearby untracked devices match filter.</span>';
 
       const scanners = data.scanners || [];
       document.getElementById("scannersList").innerHTML = scanners.length
@@ -487,7 +549,9 @@
         const st = statuses[pid] || {};
         const used = new Set((cfg.trackers || []).map((t) => t.key));
         const rows = (cfg.trackers || []).map((t, i) => {
-          const ts = (st.trackers || {})[t.key] || "—";
+          const isKnown = devs.includes(t.key);
+          const ts = isKnown ? ((st.trackers || {})[t.key] || "—") : "untracked / legacy";
+          const tagCls = ts === "active" ? " ok" : (!isKnown ? " warn" : "");
           const kindOpts = (pInfo.kinds || []).map((k) => `<option value="${k}"${k === t.kind ? " selected" : ""}>${k}</option>`).join("");
           const chgOpts = '<option value="">no charging sensor</option>' + (pInfo.charging || []).map((c) => `<option value="${esc(c)}"${c === t.charging ? " selected" : ""}>${esc(c)}</option>`).join("");
           return `<div class="trow" data-pid="${esc(pid)}" data-idx="${i}">
@@ -495,7 +559,7 @@
             <b style="flex:1; min-width:120px;">${esc(labelOf(t.key))}</b>
             <select data-act="kind">${kindOpts}</select>
             <select data-act="charging">${chgOpts}</select>
-            <span class="tag${ts === "active" ? " ok" : ""}">${esc(ts)}</span>
+            <span class="tag${tagCls}">${esc(ts)}</span>
             <button type="button" class="btn btn-sm" data-act="rm">✕</button>
           </div>`;
         }).join("");
@@ -541,7 +605,13 @@
       }
     });
 
-    document.getElementById("startBtn").addEventListener("click", () => {
+    document.getElementById("confirmZoneSel").addEventListener("change", (e) => {
+      document.getElementById("confirmZoneInput").style.display = e.target.value === "__custom__" ? "" : "none";
+    });
+    document.getElementById("confirmFloorSel").addEventListener("change", (e) => {
+      document.getElementById("confirmFloorInput").style.display = e.target.value === "__custom__" ? "" : "none";
+    });
+    document.getElementById("startBtn").addEventListener("click", async () => {
       const zs = document.getElementById("zoneSel").value;
       const zone = (zs === "__custom__" ? document.getElementById("zoneInput").value : zs).trim();
       const fs = document.getElementById("floorSel").value;
@@ -549,27 +619,35 @@
       const device = document.getElementById("devSel").value;
       const append = document.getElementById("appendChk").checked;
       if (!zone || !device) return toast("Select an area and a device.");
-      const label = (data && data.device_aliases && data.device_aliases[device]) || device;
-      pendingWalk = { action: "start", zone, floor, device, append };
-      document.getElementById("walkConfirmText").innerHTML =
-        `Confirm walk for <b>${esc(zone)}</b> (${esc(floor)}) using <b>${esc(label)}</b>?`;
-      document.getElementById("walkConfirmBar").style.display = "flex";
-    });
-    document.getElementById("walkConfirmCancel").addEventListener("click", () => {
-      pendingWalk = null;
-      document.getElementById("walkConfirmBar").style.display = "none";
-    });
-    document.getElementById("walkConfirmGo").addEventListener("click", async () => {
-      if (!pendingWalk) return;
-      const payload = pendingWalk;
-      pendingWalk = null;
-      document.getElementById("walkConfirmBar").style.display = "none";
-      await postAction(payload);
+      await postAction({ action: "start", zone, floor, device, append });
     });
     document.getElementById("stopBtn").addEventListener("click", async () => {
       const device = document.getElementById("devSel").value || ((data && data.sessions && data.sessions[0]) ? data.sessions[0].device : "");
       if (!device) return;
-      const res = await postAction({ action: "stop", device });
+      await postAction({ action: "stop_preview", device });
+    });
+    document.getElementById("walkConfirmCancel").addEventListener("click", async () => {
+      if (!pendingWalk) return;
+      const device = pendingWalk.device;
+      pendingWalk = null;
+      document.getElementById("walkConfirmBar").style.display = "none";
+      await postAction({ action: "discard_walk", device });
+      toast("Walk discarded.");
+    });
+    document.getElementById("walkConfirmGo").addEventListener("click", async () => {
+      if (!pendingWalk) return;
+      const czs = document.getElementById("confirmZoneSel").value;
+      const zone = (czs === "__custom__" ? document.getElementById("confirmZoneInput").value : czs).trim();
+      const cfs = document.getElementById("confirmFloorSel").value;
+      const floor = (cfs === "__custom__" ? document.getElementById("confirmFloorInput").value : cfs).trim() || "Default";
+      if (!zone) return toast("Area name is required.");
+      const res = await postAction({
+        action: "confirm_walk",
+        device: pendingWalk.device,
+        zone,
+        floor,
+        append: document.getElementById("appendChk").checked,
+      });
       if (res && res.result) {
         const r = res.result;
         const label = (res.device_aliases && res.device_aliases[r.device]) || r.device;
@@ -631,6 +709,8 @@
       const name = document.getElementById("manMacName").value.trim();
       if (await postAction({ action: "add_mac", mac, name })) toast("MAC device added.");
     });
+    document.getElementById("nearbySearch").addEventListener("input", () => render());
+    document.getElementById("ibeaconOnlyChk").addEventListener("change", () => render());
     document.getElementById("applyFilterBtn").addEventListener("click", async () => {
       const rssi_filter = Number(document.getElementById("rssiFilterInp").value);
       if (await postAction({ action: "save_ble_config", ble_config: { rssi_filter } })) toast("Filter updated.");

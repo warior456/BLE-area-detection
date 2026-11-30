@@ -200,6 +200,10 @@ def test_multi_scanner_polling_fresh_gating_and_local_adapter():
     assert rssi_med[sc1.source] == -57.0
     assert rssi_med[sc2.source] == -79.0
 
+    # Scanner health list sorts cleanly without tuple.lower() errors
+    health = engine.scanner_health_list()
+    assert len(health) == 3
+
 
 def test_private_ble_irk_resolution_cache_and_rpa_rotation():
     irk_hex = "00112233445566778899aabbccddeeff"
@@ -249,8 +253,9 @@ def test_v1_to_v2_storage_migration():
     v2, had_legacy = migrate_v1_to_v2(v1)
     assert had_legacy is True
     assert v2["schema_version"] == 2
-    assert v2["zones"] == {}
-    assert "Kitchen" in v2["legacy_zones_v1"]
+    assert "legacy_zones_v1" not in v2
+    assert v2["zones"]["Kitchen"]["samples"] == []
+    assert v2["zones"]["Kitchen"]["floor"] == "Ground"
     assert v2["device_aliases"]["d1"] == "Phone"
 
 

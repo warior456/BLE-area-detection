@@ -381,4 +381,7 @@ class BleScannerEngine:
         return {src for src, info in self.scanners.items() if info.get("online")}
 
     def scanner_health_list(self) -> list[dict[str, Any]]:
-        return sorted(self.scanners.values(), key=lambda s: (s.get("area_name") or "", s.get("name") or s["source"]).lower())
+        return sorted(
+            self.scanners.values(),
+            key=lambda s: (str(s.get("area_name") or "").lower(), str(s.get("name") or s["source"]).lower()),
+        )

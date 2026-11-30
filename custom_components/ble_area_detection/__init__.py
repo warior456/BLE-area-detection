@@ -99,6 +99,40 @@ def _update_sensor_state(hass, cache_key: str, state: str, attrs: dict | None = 
     ent.async_write_ha_state()
 
 
+async def _save_walk_samples(
+    hass,
+    session: dict,
+    *,
+    zone_override: str | None = None,
+    floor_override: str | None = None,
+    append_override: bool | None = None,
+) -> dict:
+    bucket = hass.data.get(DOMAIN, {})
+    zone = str(zone_override or session["zone"]).strip() or session["zone"]
+    floor = str(floor_override or session["floor"]).strip() or DEFAULT_FLOOR_NAME
+    append = session["append"] if append_override is None else bool(append_override)
+    data = copy.deepcopy(get_data(hass))
+    entry = merge_walk_samples(
+        data,
+        zone,
+        session["samples"],
+        floor=floor,
+        append=append,
+    )
+    await save_data(hass, data)
+    ensure_zone_sensors(hass)
+    tracker: FingerprintTracker | None = bucket.get("fp_tracker")
+    model = tracker.get_model(data["zones"]) if tracker else None
+    return {
+        "zone": zone,
+        "device": session["device"],
+        "floor": floor,
+        "added_samples": len(session["samples"]),
+        "total_samples": len(entry["samples"]),
+        "quality": zone_quality(data["zones"], zone, model=model),
+    }
+
+
 async def _stop_walk_and_save(hass, device: str) -> dict | None:
     bucket = hass.data.get(DOMAIN, {})
     mgr: WalkSessionManager | None = bucket.get("walk_sessions")
@@ -107,26 +141,7 @@ async def _stop_walk_and_save(hass, device: str) -> dict | None:
     session = mgr.stop(device)
     if not session:
         return None
-    data = copy.deepcopy(get_data(hass))
-    entry = merge_walk_samples(
-        data,
-        session["zone"],
-        session["samples"],
-        floor=session["floor"],
-        append=session["append"],
-    )
-    await save_data(hass, data)
-    ensure_zone_sensors(hass)
-    tracker: FingerprintTracker | None = bucket.get("fp_tracker")
-    model = tracker.get_model(data["zones"]) if tracker else None
-    return {
-        "zone": session["zone"],
-        "device": session["device"],
-        "floor": session["floor"],
-        "added_samples": len(session["samples"]),
-        "total_samples": len(entry["samples"]),
-        "quality": zone_quality(data["zones"], session["zone"], model=model),
-    }
+    return await _save_walk_samples(hass, session)
 
 
 def _state_payload(hass) -> dict:
@@ -243,7 +258,7 @@ def _state_payload(hass) -> dict:
 
     private_ble_list = []
     if resolver:
-        for k, meta in sorted(resolver.private_ble_entries.items(), key=lambda kv: kv[1]["name"].lower()):
+        for k, meta in sorted(resolver.private_ble_entries.items(), key=lambda kv: str(kv[1].get("name") or "").lower()):
             private_ble_list.append({
                 "key": k,
                 "name": meta["name"],
@@ -253,6 +268,20 @@ def _state_payload(hass) -> dict:
 
     nearby = engine.get_nearby_devices(rssi_filter=int(cfg["rssi_filter"]), now_mono=now_mono) if engine else []
     scanners = engine.scanner_health_list() if engine else []
+    pending_walks = {
+        dev: {
+            "device": dev,
+            "zone": sess["zone"],
+            "floor": sess["floor"],
+            "append": sess["append"],
+            "sample_count": len(sess["samples"]),
+            "receivers_seen": len({r for s in sess["samples"] for r in s.get("rssi", {})}),
+        }
+        for dev, sess in (bucket.get("pending_walks") or {}).items()
+    }
+    needs_recalibration = bool(zones_out) and not any(
+        (z.get("quality") or {}).get("samples", 0) > 0 for z in zones_out
+    )
 
     return {
         "zones": zones_out,
@@ -263,8 +292,9 @@ def _state_payload(hass) -> dict:
         "device_aliases": aliases,
         "device_offsets": offsets,
         "spot_reference": data.get("spot_reference"),
-        "legacy_zones_count": len(data.get("legacy_zones_v1") or {}),
+        "needs_recalibration": needs_recalibration,
         "sessions": mgr.status() if mgr else [],
+        "pending_walks": pending_walks,
         "live": live_out,
         "private_ble_devices": private_ble_list,
         "nearby_devices": nearby,
@@ -298,7 +328,11 @@ class BleAreaAPI(HomeAssistantView):
     requires_auth = True
 
     async def get(self, request):
-        return web.json_response(_state_payload(request.app["hass"]))
+        try:
+            return web.json_response(_state_payload(request.app["hass"]))
+        except Exception as e:
+            _LOGGER.exception("BLE Area state GET failed: %s", e)
+            return web.Response(status=500, text=f"Internal error: {e}")
 
     async def post(self, request):
         hass = request.app["hass"]
@@ -335,6 +369,39 @@ class BleAreaAPI(HomeAssistantView):
             if res is None:
                 return web.Response(status=404, text="No active walk for device")
             return web.json_response({"result": res, **_state_payload(hass)})
+
+        if action == "stop_preview":
+            dev = str(body.get("device") or "").strip()
+            if not dev:
+                return web.Response(status=400, text="device is required")
+            if not mgr:
+                return web.Response(status=503, text="Walk manager not ready")
+            session = mgr.stop(dev)
+            if session is None:
+                return web.Response(status=404, text="No active walk for device")
+            pending = bucket.setdefault("pending_walks", {})
+            pending[dev] = session
+            return web.json_response(_state_payload(hass))
+
+        if action == "confirm_walk":
+            dev = str(body.get("device") or "").strip()
+            pending = bucket.get("pending_walks") or {}
+            session = pending.pop(dev, None)
+            if session is None:
+                return web.Response(status=404, text="No pending walk for device")
+            res = await _save_walk_samples(
+                hass,
+                session,
+                zone_override=body.get("zone"),
+                floor_override=body.get("floor"),
+                append_override=body.get("append"),
+            )
+            return web.json_response({"result": res, **_state_payload(hass)})
+
+        if action == "discard_walk":
+            dev = str(body.get("device") or "").strip()
+            (bucket.get("pending_walks") or {}).pop(dev, None)
+            return web.json_response(_state_payload(hass))
 
         if action == "clear":
             zone = str(body.get("zone") or "").strip()
@@ -550,6 +617,7 @@ async def _tracking_loop(hass: HomeAssistant) -> None:
 
             data = get_data(hass)
             zones = data.get("zones") or {}
+            has_samples = any(isinstance(zd, dict) and zd.get("samples") for zd in zones.values())
             tracked = data.get("tracked_devices") or {}
             offsets = data.get("device_offsets") or {}
             online_scanners = engine.online_scanners()
@@ -578,7 +646,7 @@ async def _tracking_loop(hass: HomeAssistant) -> None:
                 if not rssi_map:
                     continue
 
-                if zones:
+                if has_samples:
                     res = tracker.update(
                         dev,
                         zones,

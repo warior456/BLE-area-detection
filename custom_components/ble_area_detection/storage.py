@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import copy
 import logging
-import time
 from typing import Any
+import uuid
 
 from homeassistant.helpers.storage import Store
 
@@ -47,7 +47,6 @@ def default_data() -> dict[str, Any]:
     return {
         "schema_version": STORAGE_VERSION,
         "zones": {},
-        "legacy_zones_v1": {},
         "device_aliases": {},
         "device_offsets": {},
         "tracked_devices": {},
@@ -68,9 +67,18 @@ def _is_legacy_meter_zone(zdata: Any) -> bool:
     return False
 
 
+def _has_calibrated_samples(zones: dict[str, Any]) -> bool:
+    return any(
+        isinstance(zd, dict) and bool(zd.get("samples"))
+        for zd in (zones or {}).values()
+    )
+
+
 def migrate_v1_to_v2(raw: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     """Migrate v1 Bermuda-meter storage to v2 native-RSSI storage.
 
+    Strips unusable meter samples without leaving zombie data while preserving
+    zone names and floors as empty zones ready to be re-walked.
     Returns (migrated_data, had_legacy_zones).
     """
     data = default_data()
@@ -83,8 +91,6 @@ def migrate_v1_to_v2(raw: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         data["ble_config"].update(raw["ble_config"])
     if isinstance(raw.get("spot_reference"), dict):
         data["spot_reference"] = copy.deepcopy(raw["spot_reference"])
-    if isinstance(raw.get("legacy_zones_v1"), dict):
-        data["legacy_zones_v1"] = copy.deepcopy(raw["legacy_zones_v1"])
 
     had_legacy = False
     raw_zones = raw.get("zones")
@@ -92,17 +98,33 @@ def migrate_v1_to_v2(raw: dict[str, Any]) -> tuple[dict[str, Any], bool]:
         for zname, zdata in raw_zones.items():
             if _is_legacy_meter_zone(zdata):
                 had_legacy = True
-                archived = copy.deepcopy(zdata)
-                archived["archived_at"] = time.time()
-                data["legacy_zones_v1"][zname] = archived
+                data["zones"][zname] = {
+                    "name": zdata.get("name") or zname,
+                    "zone_id": zdata.get("zone_id") or str(uuid.uuid4()),
+                    "floor": zdata.get("floor") or "Default",
+                    "samples": [],
+                }
             elif isinstance(zdata, dict):
                 data["zones"][zname] = copy.deepcopy(zdata)
+
+    # Clean up any legacy_zones_v1 from v0.2.0 without keeping zombie data
+    old_archived = raw.get("legacy_zones_v1")
+    if isinstance(old_archived, dict) and old_archived:
+        had_legacy = True
+        for zname, zdata in old_archived.items():
+            if zname not in data["zones"] and isinstance(zdata, dict):
+                data["zones"][zname] = {
+                    "name": zdata.get("name") or zname,
+                    "zone_id": zdata.get("zone_id") or str(uuid.uuid4()),
+                    "floor": zdata.get("floor") or "Default",
+                    "samples": [],
+                }
 
     return data, had_legacy
 
 
 def _create_recalibration_issue(hass) -> None:
-    """Create a Home Assistant Repair notice when legacy meter zones are quarantined."""
+    """Create a Home Assistant Repair notice when legacy meter zones are cleared."""
     try:
         from homeassistant.helpers import issue_registry as ir
         from homeassistant.helpers.issue_registry import IssueSeverity
@@ -163,13 +185,16 @@ async def load_data(hass) -> dict[str, Any]:
 
     had_legacy = False
     if isinstance(raw, dict):
-        if raw.get("schema_version", 1) < STORAGE_VERSION or any(
-            _is_legacy_meter_zone(zd) for zd in (raw.get("zones") or {}).values()
-        ):
+        needs_cleanup = (
+            raw.get("schema_version", 1) < STORAGE_VERSION
+            or "legacy_zones_v1" in raw
+            or any(_is_legacy_meter_zone(zd) for zd in (raw.get("zones") or {}).values())
+        )
+        if needs_cleanup:
             data, had_legacy = migrate_v1_to_v2(raw)
         else:
             data = default_data()
-            for k in ("zones", "legacy_zones_v1", "device_aliases", "device_offsets", "tracked_devices", "persons"):
+            for k in ("zones", "device_aliases", "device_offsets", "tracked_devices", "persons"):
                 if isinstance(raw.get(k), dict):
                     data[k] = copy.deepcopy(raw[k])
             if isinstance(raw.get("tracking"), dict):
@@ -185,14 +210,15 @@ async def load_data(hass) -> dict[str, Any]:
     if had_legacy:
         await save_data(hass, data)
         _create_recalibration_issue(hass)
-    elif data.get("zones"):
+    elif _has_calibrated_samples(data.get("zones") or {}):
         clear_recalibration_issue(hass)
     return data
 
 
 async def save_data(hass, data: dict[str, Any]) -> None:
+    data.pop("legacy_zones_v1", None)
     data["schema_version"] = STORAGE_VERSION
     await _store(hass).async_save(data)
     hass.data.setdefault(DOMAIN, {})["data"] = data
-    if data.get("zones"):
+    if _has_calibrated_samples(data.get("zones") or {}):
         clear_recalibration_issue(hass)
