@@ -251,6 +251,7 @@
     let data = null;
     let personsDraft = null;
     let pendingWalk = null;
+    let activeConfirmKey = "";
     let lastSaveSummary = "";
     let pollTimer = null;
     let pollMs = 0;
@@ -429,25 +430,52 @@
       const cbar = document.getElementById("walkConfirmBar");
       if (pend) {
         pendingWalk = pend;
+        const pendKey = `${pend.device}|${pend.zone}|${pend.floor}`;
+        const isNewConfirm = activeConfirmKey !== pendKey;
+        activeConfirmKey = pendKey;
         document.getElementById("walkConfirmText").innerHTML =
           `Recorded <b>${pend.sample_count} samples</b> (${pend.receivers_seen} scanners) using <b>${esc(labelOf(pend.device))}</b>. Confirm or pick another area:`;
         const czSel = document.getElementById("confirmZoneSel");
+        const czInp = document.getElementById("confirmZoneInput");
         const cfSel = document.getElementById("confirmFloorSel");
-        syncSelect(czSel, zHtml, "c:" + zChoices.map((c) => `${c.name}:${c.source}`).join("|") + ":" + pend.zone, pend.zone);
-        if (![...czSel.options].some((o) => o.value === pend.zone)) {
-          czSel.value = "__custom__";
-          document.getElementById("confirmZoneInput").value = pend.zone;
+        const cfInp = document.getElementById("confirmFloorInput");
+        const zChoiceKey = "c:" + zChoices.map((c) => `${c.name}:${c.source}`).join("|");
+        const fChoiceKey = "c:" + floors.join("|");
+        if (isNewConfirm) {
+          czSel.innerHTML = zHtml;
+          czSel.dataset.optKey = zChoiceKey;
+          if ([...czSel.options].some((o) => o.value === pend.zone)) {
+            czSel.value = pend.zone;
+            czInp.value = "";
+          } else {
+            czSel.value = "__custom__";
+            czInp.value = pend.zone;
+          }
+          cfSel.innerHTML = fHtml;
+          cfSel.dataset.optKey = fChoiceKey;
+          if ([...cfSel.options].some((o) => o.value === pend.floor)) {
+            cfSel.value = pend.floor;
+            cfInp.value = "";
+          } else {
+            cfSel.value = "__custom__";
+            cfInp.value = pend.floor;
+          }
+        } else {
+          syncSelect(czSel, zHtml, zChoiceKey, pend.zone);
+          syncSelect(cfSel, fHtml, fChoiceKey, pend.floor);
         }
-        document.getElementById("confirmZoneInput").style.display = czSel.value === "__custom__" ? "" : "none";
-        syncSelect(cfSel, fHtml, "c:" + floors.join("|") + ":" + pend.floor, pend.floor);
-        if (![...cfSel.options].some((o) => o.value === pend.floor)) {
-          cfSel.value = "__custom__";
-          document.getElementById("confirmFloorInput").value = pend.floor;
-        }
-        document.getElementById("confirmFloorInput").style.display = cfSel.value === "__custom__" ? "" : "none";
+        czInp.style.display = czSel.value === "__custom__" ? "" : "none";
+        cfInp.style.display = cfSel.value === "__custom__" ? "" : "none";
         cbar.style.display = "flex";
       } else {
         pendingWalk = null;
+        activeConfirmKey = "";
+        const czSel = document.getElementById("confirmZoneSel");
+        const cfSel = document.getElementById("confirmFloorSel");
+        czSel.value = "";
+        czSel.dataset.optKey = "";
+        cfSel.value = "";
+        cfSel.dataset.optKey = "";
         cbar.style.display = "none";
       }
 
