@@ -328,3 +328,37 @@ def test_walk_session_debounce_and_person_priority_charging():
     pt.tick(now)
     assert written["sensor.ble_area_person_matteo_area"][0] == "Bureau"
     assert written["sensor.ble_area_zone_bureau"][0] == "1"
+
+
+def test_nearby_per_scanner_rssi_and_pruning():
+    from custom_components.ble_area_detection.ble_scanner import BleScannerEngine, NEARBY_TTL_S
+    from custom_components.ble_area_detection.identity import IdentityResolver
+
+    hass = SimpleNamespace(data={}, config_entries=SimpleNamespace(async_entries=lambda *a, **k: []))
+    engine = BleScannerEngine(hass, IdentityResolver(hass))
+    engine.scanners = {
+        "proxy_bureau": {"source": "proxy_bureau", "name": "ESP32 Desk", "area_name": "Bureau", "online": True},
+        "proxy_kitchen": {"source": "proxy_kitchen", "name": "Kitchen Proxy", "area_name": "Keuken", "online": True},
+    }
+
+    ble_dev = SimpleNamespace(name="TestTag")
+    adv_data = SimpleNamespace(local_name="TestTag")
+    engine._record_nearby("aa:bb:cc:dd:ee:ff", ble_dev, adv_data, None, -58, "proxy_bureau", 100.0)
+    engine._record_nearby("aa:bb:cc:dd:ee:ff", ble_dev, adv_data, None, -82, "proxy_kitchen", 101.0)
+
+    nearby = engine.get_nearby_devices(rssi_filter=-90, now_mono=102.0)
+    assert len(nearby) == 1
+    item = nearby[0]
+    assert item["rssi"] == -58
+    assert item["scanner"] == "proxy_bureau"
+    assert item["scanner_name"] == "ESP32 Desk (Bureau)"
+    assert item["scanner_rssi"] == {"proxy_bureau": -58, "proxy_kitchen": -82}
+
+    # Refresh only proxy_kitchen after proxy_bureau expires
+    t_later = 100.0 + NEARBY_TTL_S + 5.0
+    engine._record_nearby("aa:bb:cc:dd:ee:ff", ble_dev, adv_data, None, -80, "proxy_kitchen", t_later)
+    nearby_later = engine.get_nearby_devices(rssi_filter=-90, now_mono=t_later + 1.0)
+    assert len(nearby_later) == 1
+    assert nearby_later[0]["rssi"] == -80
+    assert nearby_later[0]["scanner"] == "proxy_kitchen"
+    assert nearby_later[0]["scanner_rssi"] == {"proxy_kitchen": -80}

@@ -298,51 +298,96 @@ class BleScannerEngine:
             dkey = canonical_ibeacon_key(u, maj, min_)
             if dkey in self.resolver.tracked_devices:
                 return
-            self._nearby[dkey] = {
-                "key": dkey,
-                "type": "ibeacon",
-                "uuid": u,
-                "major": maj,
-                "minor": min_,
-                "tx_power": txp,
-                "mac": norm_mac,
-                "name": getattr(adv_data, "local_name", None) or getattr(ble_dev, "name", None) or f"iBeacon {maj}:{min_}",
-                "rssi": rssi,
-                "scanner": source,
-                "last_seen_mono": now_mono,
-            }
-            return
-
-        if not is_rpa(norm_mac):
+            default_name = f"iBeacon {maj}:{min_}"
+            adv_name = getattr(adv_data, "local_name", None) or getattr(ble_dev, "name", None)
+            entry = self._nearby.get(dkey)
+            if entry is None:
+                entry = {
+                    "key": dkey,
+                    "type": "ibeacon",
+                    "uuid": u,
+                    "major": maj,
+                    "minor": min_,
+                    "tx_power": txp,
+                    "mac": norm_mac,
+                    "name": adv_name or default_name,
+                    "rssi": rssi,
+                    "scanner": source,
+                    "scanners": {},
+                    "last_seen_mono": now_mono,
+                }
+                self._nearby[dkey] = entry
+            else:
+                entry["mac"] = norm_mac
+                entry["tx_power"] = txp
+                if adv_name and entry["name"] == default_name:
+                    entry["name"] = adv_name
+        elif not is_rpa(norm_mac):
             dkey = canonical_mac_key(norm_mac)
             if dkey in self.resolver.tracked_devices:
                 return
-            self._nearby[dkey] = {
-                "key": dkey,
-                "type": "mac",
-                "mac": norm_mac,
-                "name": getattr(adv_data, "local_name", None) or getattr(ble_dev, "name", None) or norm_mac,
-                "rssi": rssi,
-                "scanner": source,
-                "last_seen_mono": now_mono,
-            }
+            adv_name = getattr(adv_data, "local_name", None) or getattr(ble_dev, "name", None)
+            entry = self._nearby.get(dkey)
+            if entry is None:
+                entry = {
+                    "key": dkey,
+                    "type": "mac",
+                    "mac": norm_mac,
+                    "name": adv_name or norm_mac,
+                    "rssi": rssi,
+                    "scanner": source,
+                    "scanners": {},
+                    "last_seen_mono": now_mono,
+                }
+                self._nearby[dkey] = entry
+            elif adv_name and entry["name"] == norm_mac:
+                entry["name"] = adv_name
+        else:
+            return
+
+        entry["scanners"][source] = {"rssi": rssi, "last_seen_mono": now_mono}
+        entry["last_seen_mono"] = now_mono
+        best_src, best_info = max(entry["scanners"].items(), key=lambda kv: kv[1]["rssi"])
+        entry["rssi"] = best_info["rssi"]
+        entry["scanner"] = best_src
 
     def _prune_nearby(self, now_mono: float) -> None:
-        stale = [k for k, v in self._nearby.items() if now_mono - v["last_seen_mono"] > NEARBY_TTL_S]
+        stale: list[str] = []
+        for k, v in self._nearby.items():
+            scanners = v.get("scanners") or {}
+            for src in [s for s, sinfo in scanners.items() if now_mono - sinfo["last_seen_mono"] > NEARBY_TTL_S]:
+                del scanners[src]
+            if not scanners or now_mono - v["last_seen_mono"] > NEARBY_TTL_S:
+                stale.append(k)
+            else:
+                best_src, best_info = max(scanners.items(), key=lambda kv: kv[1]["rssi"])
+                v["rssi"] = best_info["rssi"]
+                v["scanner"] = best_src
         for k in stale:
             del self._nearby[k]
         if len(self._nearby) > MAX_NEARBY_DEVICES:
             ordered = sorted(self._nearby.items(), key=lambda kv: kv[1]["rssi"], reverse=True)
             self._nearby = dict(ordered[:MAX_NEARBY_DEVICES])
 
+    def _scanner_label(self, source: str) -> str:
+        info = self.scanners.get(source)
+        if not info:
+            return source
+        name = info.get("name") or source
+        area = info.get("area_name")
+        return f"{name} ({area})" if area and area.lower() not in name.lower() else name
+
     def get_nearby_devices(self, *, rssi_filter: int = DEFAULT_RSSI_FILTER_DBM, now_mono: float | None = None) -> list[dict[str, Any]]:
         now_mono = time.monotonic() if now_mono is None else now_mono
         self._prune_nearby(now_mono)
-        out = [
-            {k: v for k, v in item.items() if k != "last_seen_mono"}
-            for item in self._nearby.values()
-            if item["rssi"] >= rssi_filter
-        ]
+        out: list[dict[str, Any]] = []
+        for item in self._nearby.values():
+            if item["rssi"] < rssi_filter:
+                continue
+            row = {k: v for k, v in item.items() if k not in ("last_seen_mono", "scanners")}
+            row["scanner_rssi"] = {src: sinfo["rssi"] for src, sinfo in item["scanners"].items()}
+            row["scanner_name"] = self._scanner_label(item["scanner"])
+            out.append(row)
         return sorted(out, key=lambda x: x["rssi"], reverse=True)
 
     def get_device_rssi(

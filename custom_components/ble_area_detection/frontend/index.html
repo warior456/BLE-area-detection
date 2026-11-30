@@ -161,6 +161,9 @@
       <h3>Nearby BLE / iBeacons</h3>
       <div class="row" style="margin-bottom:8px;">
         <input type="text" id="nearbySearch" placeholder="Filter by name, MAC, or iBeacon…" style="flex:1; min-width:180px;">
+        <select id="nearbyScannerSel" title="Filter nearby devices by scanner" style="min-width:160px; max-width:240px;">
+          <option value="">All scanners</option>
+        </select>
         <label class="row" style="gap:4px; font-size:12px; cursor:pointer;">
           <input type="checkbox" id="ibeaconOnlyChk"> iBeacons only
         </label>
@@ -473,7 +476,8 @@
         document.getElementById("cfgAgg").value = c.aggregation_mode ?? "median";
         document.getElementById("cfgStale").value = c.stale_timeout ?? 25.0;
         document.getElementById("cfgThresh").value = c.unknown_threshold ?? 2.2;
-        document.getElementById("rssiFilterInp").value = c.rssi_filter ?? -90;
+        const rssiInp = document.getElementById("rssiFilterInp");
+        if (document.activeElement !== rssiInp) rssiInp.value = c.rssi_filter ?? -90;
       }
 
       renderPersons();
@@ -497,11 +501,42 @@
           </div>`).join("")
         : '<span class="hint">No devices tracked yet.</span>';
 
+      const scanners = data.scanners || [];
+      const scannerSel = document.getElementById("nearbyScannerSel");
+      const scannerLabelMap = {};
+      scanners.forEach((s) => {
+        const area = s.area_name ? ` (${s.area_name})` : "";
+        scannerLabelMap[s.source] = s.area_name && !String(s.name || "").toLowerCase().includes(String(s.area_name).toLowerCase())
+          ? `${s.name}${area}`
+          : (s.name || s.source);
+      });
+      const scannerOptsHtml = '<option value="">All scanners</option>' + scanners.map((s) => {
+        const suffix = s.online ? "" : " [offline]";
+        return `<option value="${esc(s.source)}">${esc(scannerLabelMap[s.source])}${suffix}</option>`;
+      }).join("");
+      if (scannerSel.dataset.opts !== scannerOptsHtml && document.activeElement !== scannerSel) {
+        const prevScanner = scannerSel.value;
+        scannerSel.innerHTML = scannerOptsHtml;
+        scannerSel.dataset.opts = scannerOptsHtml;
+        if ([...scannerSel.options].some((o) => o.value === prevScanner)) {
+          scannerSel.value = prevScanner;
+        }
+      }
+
+      const selectedScanner = scannerSel.value || "";
+      const minRssi = Number(document.getElementById("rssiFilterInp").value || (data.ble_config && data.ble_config.rssi_filter) || -90);
       const nearbyAll = data.nearby_devices || [];
       const q = (document.getElementById("nearbySearch").value || "").trim().toLowerCase();
       const ibOnly = document.getElementById("ibeaconOnlyChk").checked;
+      const nearbyRssi = (n) => (selectedScanner && n.scanner_rssi ? n.scanner_rssi[selectedScanner] : n.rssi);
       const nearby = nearbyAll.filter((n) => {
         if (ibOnly && n.type !== "ibeacon") return false;
+        if (selectedScanner) {
+          if (!n.scanner_rssi || !Object.prototype.hasOwnProperty.call(n.scanner_rssi, selectedScanner)) return false;
+          if (n.scanner_rssi[selectedScanner] < minRssi) return false;
+        } else if (n.rssi < minRssi) {
+          return false;
+        }
         if (!q) return true;
         return (
           String(n.name || "").toLowerCase().includes(q)
@@ -509,18 +544,22 @@
           || String(n.uuid || "").toLowerCase().includes(q)
           || `${n.major}:${n.minor}`.includes(q)
         );
-      });
+      }).sort((a, b) => nearbyRssi(b) - nearbyRssi(a));
       document.getElementById("nearbyList").innerHTML = nearby.length
         ? nearby.slice(0, 25).map((n) => {
             const extra = n.type === "ibeacon" ? ` · ${n.major}:${n.minor}` : "";
+            const rssi = nearbyRssi(n);
+            const via = selectedScanner
+              ? (scannerLabelMap[selectedScanner] || selectedScanner)
+              : (n.scanner_name || scannerLabelMap[n.scanner] || n.scanner || "");
+            const viaTxt = via ? ` · ${via}` : "";
             return `<div class="zrow">
-              <div><b>${esc(n.name)}</b> <span class="tag">${esc(n.type)}</span> <span class="hint">${n.rssi} dBm · ${esc(n.mac)}${esc(extra)}</span></div>
+              <div><b>${esc(n.name)}</b> <span class="tag">${esc(n.type)}</span> <span class="hint">${rssi} dBm${esc(viaTxt)} · ${esc(n.mac)}${esc(extra)}</span></div>
               <button type="button" class="btn btn-primary btn-sm" data-track-nearby="${esc(n.key)}">Track</button>
             </div>`;
           }).join("")
         : '<span class="hint">No nearby untracked devices match filter.</span>';
 
-      const scanners = data.scanners || [];
       document.getElementById("scannersList").innerHTML = scanners.length
         ? `<table><thead><tr><th>Scanner</th><th>Area</th><th>Type</th><th>Status</th><th>Last Seen</th></tr></thead><tbody>`
           + scanners.map((s) => `<tr>
@@ -710,7 +749,9 @@
       if (await postAction({ action: "add_mac", mac, name })) toast("MAC device added.");
     });
     document.getElementById("nearbySearch").addEventListener("input", () => render());
+    document.getElementById("nearbyScannerSel").addEventListener("change", () => render());
     document.getElementById("ibeaconOnlyChk").addEventListener("change", () => render());
+    document.getElementById("rssiFilterInp").addEventListener("input", () => render());
     document.getElementById("applyFilterBtn").addEventListener("click", async () => {
       const rssi_filter = Number(document.getElementById("rssiFilterInp").value);
       if (await postAction({ action: "save_ble_config", ble_config: { rssi_filter } })) toast("Filter updated.");
