@@ -289,6 +289,7 @@
     let pendingWalk = null;
     let activeConfirmKey = "";
     let editingTrackedKey = "";
+    let timeoutTrackedKey = "";
     let lastSpotResultTs = 0;
     let lastSaveSummary = "";
     let pollTimer = null;
@@ -593,28 +594,52 @@
         : '<span class="hint">No Private BLE Device entries found in Home Assistant.</span>';
 
       const tracked = Object.values(data.tracked_devices || {});
+      const timeoutsMap = data.device_timeouts || {};
       const trackedHost = document.getElementById("trackedList");
-      if (!trackedHost.contains(document.activeElement) || document.activeElement.id !== "trackedRenameInp") {
+      const activeTrackedInput = trackedHost.contains(document.activeElement)
+        && (document.activeElement.tagName === "INPUT");
+      if (!activeTrackedInput) {
         trackedHost.innerHTML = tracked.length
           ? tracked.map((t) => {
-              const isEditing = editingTrackedKey === t.key;
+              const isRenaming = editingTrackedKey === t.key;
+              const isTiming = timeoutTrackedKey === t.key;
+              const to = timeoutsMap[t.key] || {};
+              const toParts = [];
+              if (to.stale_timeout != null) toParts.push(`stale: ${to.stale_timeout}s`);
+              if (to.away_timeout != null) toParts.push(`away: ${to.away_timeout}s`);
+              const toBadge = toParts.length ? ` <span class="tag">${esc(toParts.join(" · "))}</span>` : "";
+              let controls = `<div class="row">
+                <button type="button" class="btn btn-sm" data-rename-tracked="${esc(t.key)}">Rename</button>
+                <button type="button" class="btn btn-sm" data-timeouts-tracked="${esc(t.key)}">Timeouts</button>
+                <button type="button" class="btn btn-sm" data-untrack="${esc(t.key)}">Untrack</button>
+              </div>`;
+              if (isRenaming) {
+                controls = `<div class="row" style="flex:1; min-width:220px;">
+                  <input type="text" id="trackedRenameInp" value="${esc(labelOf(t.key))}" placeholder="Friendly name" style="flex:1; min-width:120px;">
+                  <button type="button" class="btn btn-primary btn-sm" data-save-tracked-rename="${esc(t.key)}">Save</button>
+                  <button type="button" class="btn btn-sm" data-cancel-tracked-rename="1">Cancel</button>
+                </div>`;
+              } else if (isTiming) {
+                controls = `<div class="row" style="flex:1; min-width:260px;">
+                  <label class="hint" for="trackedStaleInp">Stale (s):</label>
+                  <input type="number" id="trackedStaleInp" value="${to.stale_timeout != null ? esc(to.stale_timeout) : ""}" placeholder="Global" min="5" max="300" step="1" style="width:76px;">
+                  <label class="hint" for="trackedAwayInp">Away (s):</label>
+                  <input type="number" id="trackedAwayInp" value="${to.away_timeout != null ? esc(to.away_timeout) : ""}" placeholder="Hold" title="Leave blank to hold last room when beacon sleeps" min="5" max="3600" step="1" style="width:76px;">
+                  <button type="button" class="btn btn-primary btn-sm" data-save-tracked-timeouts="${esc(t.key)}">Save</button>
+                  <button type="button" class="btn btn-sm" data-cancel-tracked-timeouts="1">Cancel</button>
+                </div>`;
+              }
               return `<div class="zrow" style="flex-wrap:wrap; gap:8px;">
-                <div style="flex:1; min-width:180px;"><b>${esc(labelOf(t.key))}</b> <span class="tag">${esc(t.type)}</span> <span class="hint">${esc(t.key)}</span></div>
-                ${isEditing
-                  ? `<div class="row" style="flex:1; min-width:220px;">
-                      <input type="text" id="trackedRenameInp" value="${esc(labelOf(t.key))}" placeholder="Friendly name" style="flex:1; min-width:120px;">
-                      <button type="button" class="btn btn-primary btn-sm" data-save-tracked-rename="${esc(t.key)}">Save</button>
-                      <button type="button" class="btn btn-sm" data-cancel-tracked-rename="1">Cancel</button>
-                    </div>`
-                  : `<div class="row">
-                      <button type="button" class="btn btn-sm" data-rename-tracked="${esc(t.key)}">Rename</button>
-                      <button type="button" class="btn btn-sm" data-untrack="${esc(t.key)}">Untrack</button>
-                    </div>`}
+                <div style="flex:1; min-width:180px;"><b>${esc(labelOf(t.key))}</b> <span class="tag">${esc(t.type)}</span>${toBadge} <span class="hint">${esc(t.key)}</span></div>
+                ${controls}
               </div>`;
             }).join("")
           : '<span class="hint">No devices tracked yet.</span>';
         if (editingTrackedKey) {
           const inp = document.getElementById("trackedRenameInp");
+          if (inp && document.activeElement !== inp) inp.focus();
+        } else if (timeoutTrackedKey) {
+          const inp = document.getElementById("trackedStaleInp");
           if (inp && document.activeElement !== inp) inp.focus();
         }
       }
@@ -848,6 +873,7 @@
       const renBtn = e.target.closest("[data-rename-tracked]");
       if (renBtn) {
         editingTrackedKey = renBtn.dataset.renameTracked;
+        timeoutTrackedKey = "";
         render();
         return;
       }
@@ -865,6 +891,35 @@
         editingTrackedKey = "";
         if (await postAction({ action: "rename_device", device: dev, alias })) {
           toast(alias ? `Renamed to "${alias}"` : "Alias cleared.");
+        }
+        return;
+      }
+      const toBtn = e.target.closest("[data-timeouts-tracked]");
+      if (toBtn) {
+        timeoutTrackedKey = toBtn.dataset.timeoutsTracked;
+        editingTrackedKey = "";
+        render();
+        return;
+      }
+      const toCancel = e.target.closest("[data-cancel-tracked-timeouts]");
+      if (toCancel) {
+        timeoutTrackedKey = "";
+        render();
+        return;
+      }
+      const toSave = e.target.closest("[data-save-tracked-timeouts]");
+      if (toSave) {
+        const dev = toSave.dataset.saveTrackedTimeouts;
+        const sVal = document.getElementById("trackedStaleInp")?.value.trim() ?? "";
+        const aVal = document.getElementById("trackedAwayInp")?.value.trim() ?? "";
+        timeoutTrackedKey = "";
+        if (await postAction({
+          action: "set_device_timeouts",
+          device: dev,
+          stale_timeout: sVal === "" ? null : Number(sVal),
+          away_timeout: aVal === "" ? null : Number(aVal),
+        })) {
+          toast(sVal || aVal ? "Device timeouts saved." : "Device timeouts reset to defaults.");
         }
         return;
       }

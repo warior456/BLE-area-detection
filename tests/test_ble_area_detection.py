@@ -477,3 +477,25 @@ def test_ignored_scanner_excluded_from_online_and_buffers():
     assert engine.online_scanners() == {"proxy_a"}
     assert ("dev_1", "proxy_b") not in engine._buffers
     assert engine.scanners["proxy_b"]["ignored"] is True
+
+
+def test_per_device_away_timeout_in_pick_tracker():
+    now = 1000.0
+    trackers = [{"key": "tag_1", "kind": "tag", "charging": None}]
+    infos = {"tag_1": {"zone": "Bureau", "updated": now - 40.0, "charging": False}}
+
+    # With default stale_s=120, tag_1 is active
+    picked, statuses = pick_tracker(trackers, infos, now, {"stale_s": 120})
+    assert picked == "tag_1"
+    assert statuses["tag_1"] == "active"
+
+    # With per-device away_timeout=30, tag_1 is marked "not seen"
+    picked2, statuses2 = pick_tracker(
+        trackers,
+        infos,
+        now,
+        {"stale_s": 120},
+        device_timeouts={"tag_1": {"away_timeout": 30.0}},
+    )
+    assert picked2 is None
+    assert statuses2["tag_1"] == "not seen"

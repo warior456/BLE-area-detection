@@ -49,6 +49,7 @@ def default_data() -> dict[str, Any]:
         "zones": {},
         "device_aliases": {},
         "device_offsets": {},
+        "device_timeouts": {},
         "ignored_scanners": [],
         "tracked_devices": {},
         "persons": {},
@@ -83,7 +84,7 @@ def migrate_v1_to_v2(raw: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     Returns (migrated_data, had_legacy_zones).
     """
     data = default_data()
-    for k in ("device_aliases", "device_offsets", "tracked_devices", "persons"):
+    for k in ("device_aliases", "device_offsets", "device_timeouts", "tracked_devices", "persons"):
         if isinstance(raw.get(k), dict):
             data[k] = copy.deepcopy(raw[k])
     if isinstance(raw.get("ignored_scanners"), list):
@@ -197,7 +198,7 @@ async def load_data(hass) -> dict[str, Any]:
             data, had_legacy = migrate_v1_to_v2(raw)
         else:
             data = default_data()
-            for k in ("zones", "device_aliases", "device_offsets", "tracked_devices", "persons"):
+            for k in ("zones", "device_aliases", "device_offsets", "device_timeouts", "tracked_devices", "persons"):
                 if isinstance(raw.get(k), dict):
                     data[k] = copy.deepcopy(raw[k])
             if isinstance(raw.get("ignored_scanners"), list):

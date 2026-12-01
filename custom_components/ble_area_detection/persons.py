@@ -17,8 +17,16 @@ CHARGING_STATES = ("charging", "full", "on", "true")
 TICK_S = 5
 
 
-def tracker_status(t: dict, info: dict | None, now: float, cfg: dict) -> str | None:
-    if not info or info.get("updated") is None or now - info["updated"] > cfg["stale_s"]:
+def tracker_status(
+    t: dict,
+    info: dict | None,
+    now: float,
+    cfg: dict,
+    *,
+    stale_override: float | None = None,
+) -> str | None:
+    stale_limit = float(stale_override) if (stale_override is not None and stale_override > 0) else float(cfg["stale_s"])
+    if not info or info.get("updated") is None or now - info["updated"] > stale_limit:
         return "not seen"
     if info.get("charging"):
         return "charging"
@@ -27,8 +35,25 @@ def tracker_status(t: dict, info: dict | None, now: float, cfg: dict) -> str | N
     return None
 
 
-def pick_tracker(trackers: list[dict], infos: dict, now: float, cfg: dict):
-    status = {t["key"]: tracker_status(t, infos.get(t["key"]), now, cfg) for t in trackers}
+def pick_tracker(
+    trackers: list[dict],
+    infos: dict,
+    now: float,
+    cfg: dict,
+    *,
+    device_timeouts: dict | None = None,
+):
+    to_map = device_timeouts or {}
+    status = {
+        t["key"]: tracker_status(
+            t,
+            infos.get(t["key"]),
+            now,
+            cfg,
+            stale_override=(to_map.get(t["key"]) or {}).get("away_timeout"),
+        )
+        for t in trackers
+    }
     usable = [t["key"] for t in trackers if status[t["key"]] is None]
     if usable:
         status[usable[0]] = "active"
@@ -184,12 +209,20 @@ class PersonTracker:
         seen: set[str] = set()
         zone_counts: dict[str, int] = {z: 0 for z in (data.get("zones") or {})}
 
+        raw_timeouts = data.get("device_timeouts") or {}
+        resolved_timeouts = dict(raw_timeouts)
+        for ent, to_cfg in raw_timeouts.items():
+            if ent in raw_to_slug:
+                resolved_timeouts.setdefault(raw_to_slug[ent], to_cfg)
+            elif ent in slug_to_raw:
+                resolved_timeouts.setdefault(slug_to_raw[ent], to_cfg)
+
         for pid, p in (data.get("persons") or {}).items():
             trackers = p.get("trackers") or []
             if not trackers:
                 continue
             infos = {t["key"]: self._info(t, live_by_key, raw_to_slug, slug_to_raw) for t in trackers}
-            key, statuses = pick_tracker(trackers, infos, now, cfg)
+            key, statuses = pick_tracker(trackers, infos, now, cfg, device_timeouts=resolved_timeouts)
             person_state = self.hass.states.get(pid)
             away = person_state is not None and person_state.state not in ("home",)
             raw = "away" if away and key is None else (infos[key]["zone"] if key else None)

@@ -218,13 +218,15 @@ def _state_payload(hass) -> dict:
 
     now_mono = time.monotonic()
     online_scanners = engine.online_scanners() if engine else None
+    device_timeouts = data.get("device_timeouts") or {}
     live_out = {}
     for d in devices:
+        dev_stale = float((device_timeouts.get(d) or {}).get("stale_timeout") or cfg["stale_timeout"])
         rssi_map = (
             engine.get_device_rssi(
                 d,
                 window_s=float(cfg["smoothing_window"]),
-                stale_timeout=float(cfg["stale_timeout"]),
+                stale_timeout=dev_stale,
                 aggregation_mode=str(cfg["aggregation_mode"]),
                 now_mono=now_mono,
             )
@@ -295,6 +297,7 @@ def _state_payload(hass) -> dict:
         "tracked_devices": tracked,
         "device_aliases": aliases,
         "device_offsets": offsets,
+        "device_timeouts": device_timeouts,
         "ignored_scanners": data.get("ignored_scanners") or [],
         "training": tracker.training_status() if tracker else None,
         "spot_reference": data.get("spot_reference"),
@@ -525,6 +528,7 @@ class BleAreaAPI(HomeAssistantView):
             data = copy.deepcopy(get_data(hass))
             data["tracked_devices"].pop(key, None)
             data["device_offsets"].pop(key, None)
+            (data.get("device_timeouts") or {}).pop(key, None)
             await save_data(hass, data)
             (bucket.get("live") or {}).pop(key, None)
             remove_tracked_sensors(hass, key)
@@ -547,6 +551,29 @@ class BleAreaAPI(HomeAssistantView):
             await save_data(hass, data)
             if engine:
                 engine.set_ignored_scanners(data["ignored_scanners"])
+            return web.json_response(_state_payload(hass))
+
+        if action == "set_device_timeouts":
+            dev = str(body.get("device") or "").strip()
+            if not dev:
+                return web.Response(status=400, text="device is required")
+            data = copy.deepcopy(get_data(hass))
+            timeouts = data.setdefault("device_timeouts", {})
+            entry_to: dict[str, float] = {}
+            raw_stale = body.get("stale_timeout")
+            raw_away = body.get("away_timeout")
+            try:
+                if raw_stale not in (None, ""):
+                    entry_to["stale_timeout"] = round(min(300.0, max(5.0, float(raw_stale))), 1)
+                if raw_away not in (None, ""):
+                    entry_to["away_timeout"] = round(min(3600.0, max(5.0, float(raw_away))), 1)
+            except (TypeError, ValueError):
+                return web.Response(status=400, text="Timeouts must be numbers")
+            if entry_to:
+                timeouts[dev] = entry_to
+            else:
+                timeouts.pop(dev, None)
+            await save_data(hass, data)
             return web.json_response(_state_payload(hass))
 
         if action == "set_spot_reference":
@@ -690,17 +717,21 @@ async def _tracking_loop(hass: HomeAssistant) -> None:
                 await tracker.async_ensure_model(hass, zones)
             tracked = data.get("tracked_devices") or {}
             offsets = data.get("device_offsets") or {}
+            device_timeouts = data.get("device_timeouts") or {}
             online_scanners = engine.online_scanners()
             active_sessions = {s["device"] for s in mgr.status(now_ts)}
 
             for dev in list(tracked.keys()) + [d for d in active_sessions if d not in tracked]:
                 offset = float(offsets.get(dev, 0.0))
+                dev_to = device_timeouts.get(dev) or {}
+                dev_stale = float(dev_to.get("stale_timeout") or stale_timeout)
+                dev_away = float(dev_to.get("away_timeout") or 0.0)
                 if dev in active_sessions:
                     sample_win = min(DEFAULT_WALK_SAMPLE_WINDOW_S, smooth_win)
                     sample_rssi = engine.get_device_rssi(
                         dev,
                         window_s=sample_win,
-                        stale_timeout=stale_timeout,
+                        stale_timeout=dev_stale,
                         aggregation_mode=agg_mode,
                         now_mono=now_mono,
                     )
@@ -709,11 +740,30 @@ async def _tracking_loop(hass: HomeAssistant) -> None:
                 rssi_map = engine.get_device_rssi(
                     dev,
                     window_s=smooth_win,
-                    stale_timeout=stale_timeout,
+                    stale_timeout=dev_stale,
                     aggregation_mode=agg_mode,
                     now_mono=now_mono,
                 )
                 if not rssi_map:
+                    if dev_away > 0:
+                        prev_live = live.get(dev)
+                        last_seen = prev_live.get("last_seen") if isinstance(prev_live, dict) else None
+                        if last_seen is not None and (now_ts - last_seen) >= dev_away:
+                            tracker.clear_entity(dev)
+                            live[dev] = {
+                                "zone": "unknown",
+                                "conf": 0.0,
+                                "updated": last_seen,
+                                "last_seen": last_seen,
+                                "away": True,
+                            }
+                            _update_sensor_state(
+                                hass,
+                                f"sensor.{dev}_ble_area",
+                                "unknown",
+                                {"confidence": 0.0, "away": True},
+                            )
+                            _update_sensor_state(hass, f"sensor.{dev}_ble_nearest_area", "unknown")
                     continue
 
                 if has_samples:
@@ -729,7 +779,7 @@ async def _tracking_loop(hass: HomeAssistant) -> None:
                     scores = res.get("scores") or {}
                     nearest = max(scores, key=scores.get) if scores else "unknown"
                     floor_name = (zones.get(zone) or {}).get("floor") or DEFAULT_FLOOR_NAME
-                    live[dev] = {"zone": zone, "conf": res["confidence"], "updated": now_ts}
+                    live[dev] = {"zone": zone, "conf": res["confidence"], "updated": now_ts, "last_seen": now_ts}
                     _update_sensor_state(
                         hass,
                         f"sensor.{dev}_ble_area",
@@ -738,7 +788,7 @@ async def _tracking_loop(hass: HomeAssistant) -> None:
                     )
                     _update_sensor_state(hass, f"sensor.{dev}_ble_nearest_area", nearest)
                 else:
-                    live[dev] = {"zone": "unknown", "conf": 0.0, "updated": now_ts}
+                    live[dev] = {"zone": "unknown", "conf": 0.0, "updated": now_ts, "last_seen": now_ts}
 
             spot_cap = bucket.get("spot_capture")
             if spot_cap:
