@@ -78,8 +78,3 @@ Under **Polling & Signal Settings**, the defaults (`1.0 s` normal poll, `0.25 s`
 - `ble_area_detection.zone_calibration_stop` — Stop recording and save samples (`device`, `person`, or `zone`).
 - `ble_area_detection.zone_calibration_clear` — Delete learned samples for a room (`zone`).
 
----
-
-## Upgrading from v0.1.x (Bermuda)
-
-Upgrading to `v0.2.x` switches the backend from Bermuda distance sensors to Home Assistant's native `habluetooth` RSSI engine. Your existing room names, floors, device aliases, and person links are preserved, and a Home Assistant repair/banner will prompt you to re-walk each room once using native RSSI.
