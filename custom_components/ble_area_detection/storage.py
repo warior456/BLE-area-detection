@@ -49,6 +49,7 @@ def default_data() -> dict[str, Any]:
         "zones": {},
         "device_aliases": {},
         "device_offsets": {},
+        "ignored_scanners": [],
         "tracked_devices": {},
         "persons": {},
         "tracking": dict(DEFAULT_TRACKING),
@@ -85,6 +86,8 @@ def migrate_v1_to_v2(raw: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     for k in ("device_aliases", "device_offsets", "tracked_devices", "persons"):
         if isinstance(raw.get(k), dict):
             data[k] = copy.deepcopy(raw[k])
+    if isinstance(raw.get("ignored_scanners"), list):
+        data["ignored_scanners"] = [str(s) for s in raw["ignored_scanners"] if s]
     if isinstance(raw.get("tracking"), dict):
         data["tracking"].update(raw["tracking"])
     if isinstance(raw.get("ble_config"), dict):
@@ -197,6 +200,8 @@ async def load_data(hass) -> dict[str, Any]:
             for k in ("zones", "device_aliases", "device_offsets", "tracked_devices", "persons"):
                 if isinstance(raw.get(k), dict):
                     data[k] = copy.deepcopy(raw[k])
+            if isinstance(raw.get("ignored_scanners"), list):
+                data["ignored_scanners"] = [str(s) for s in raw["ignored_scanners"] if s]
             if isinstance(raw.get("tracking"), dict):
                 data["tracking"].update(raw["tracking"])
             if isinstance(raw.get("ble_config"), dict):

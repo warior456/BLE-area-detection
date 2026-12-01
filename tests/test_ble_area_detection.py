@@ -457,3 +457,23 @@ def test_async_training_and_progress_clears_when_done():
     assert tracker.needs_training(zones) is False
     assert tracker.training_status() is None
     assert model.predict({"r1": -56, "r2": -81})["zone"] == "Kitchen"
+
+
+def test_ignored_scanner_excluded_from_online_and_buffers():
+    from collections import deque
+    from ble_area_detection.ble_scanner import BleScannerEngine
+    from ble_area_detection.identity import IdentityResolver
+
+    hass = SimpleNamespace(data={}, config_entries=SimpleNamespace(async_entries=lambda *a, **k: []))
+    engine = BleScannerEngine(hass, IdentityResolver(hass))
+    engine.scanners = {
+        "proxy_a": {"source": "proxy_a", "name": "Proxy A", "online": True, "ignored": False},
+        "proxy_b": {"source": "proxy_b", "name": "Proxy B", "online": True, "ignored": False},
+    }
+    engine._buffers[("dev_1", "proxy_a")] = deque([(100.0, -60)])
+    engine._buffers[("dev_1", "proxy_b")] = deque([(100.0, -70)])
+
+    engine.set_ignored_scanners(["proxy_b"])
+    assert engine.online_scanners() == {"proxy_a"}
+    assert ("dev_1", "proxy_b") not in engine._buffers
+    assert engine.scanners["proxy_b"]["ignored"] is True

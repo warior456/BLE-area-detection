@@ -628,7 +628,7 @@
           ? `${s.name}${area}`
           : (s.name || s.source);
       });
-      const scannerOptsHtml = '<option value="">All scanners</option>' + scanners.map((s) => {
+      const scannerOptsHtml = '<option value="">All scanners</option>' + scanners.filter((s) => !s.ignored).map((s) => {
         const suffix = s.online ? "" : " [offline]";
         return `<option value="${esc(s.source)}">${esc(scannerLabelMap[s.source])}${suffix}</option>`;
       }).join("");
@@ -679,13 +679,14 @@
         : '<span class="hint">No nearby untracked devices match filter.</span>';
 
       document.getElementById("scannersList").innerHTML = scanners.length
-        ? `<table><thead><tr><th>Scanner</th><th>Area</th><th>Type</th><th>Status</th><th>Last Seen</th></tr></thead><tbody>`
-          + scanners.map((s) => `<tr>
+        ? `<table><thead><tr><th>Scanner</th><th>Area</th><th>Type</th><th>Status</th><th>Last Seen</th><th>Action</th></tr></thead><tbody>`
+          + scanners.map((s) => `<tr style="${s.ignored ? "opacity:0.65;" : ""}">
             <td><b>${esc(s.name)}</b><br><span class="hint">${esc(s.source)}</span></td>
             <td>${esc(s.area_name || "Unassigned")}</td>
             <td><span class="tag${s.is_remote ? "" : " warn"}">${s.is_remote ? "Remote Proxy" : "Local Adapter"}</span></td>
-            <td><span class="tag ${s.online ? "ok" : "bad"}">${s.online ? "Online" : "Offline"}</span></td>
+            <td>${s.ignored ? '<span class="tag warn">Ignored</span>' : `<span class="tag ${s.online ? "ok" : "bad"}">${s.online ? "Online" : "Offline"}</span>`}</td>
             <td>${s.last_seen_s != null ? s.last_seen_s + "s ago" : "—"}</td>
+            <td><button type="button" class="btn btn-sm" data-toggle-scanner="${esc(s.source)}" data-ignored="${s.ignored ? "1" : "0"}">${s.ignored ? "Enable" : "Ignore"}</button></td>
           </tr>`).join("") + `</tbody></table>`
         : '<span class="hint">No Bluetooth scanners detected.</span>';
     }
@@ -869,6 +870,15 @@
       }
       const btn = e.target.closest("[data-untrack]");
       if (btn && await postAction({ action: "untrack_device", device: btn.dataset.untrack })) toast("Device untracked.");
+    });
+    document.getElementById("scannersList").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-toggle-scanner]");
+      if (!btn) return;
+      const source = btn.dataset.toggleScanner;
+      const ignored = btn.dataset.ignored !== "1";
+      if (await postAction({ action: "toggle_scanner", source, ignored })) {
+        toast(ignored ? `Ignored scanner ${source}` : `Enabled scanner ${source}`);
+      }
     });
     document.getElementById("nearbyList").addEventListener("click", async (e) => {
       const btn = e.target.closest("[data-track-nearby]");

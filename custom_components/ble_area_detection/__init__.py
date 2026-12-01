@@ -295,6 +295,7 @@ def _state_payload(hass) -> dict:
         "tracked_devices": tracked,
         "device_aliases": aliases,
         "device_offsets": offsets,
+        "ignored_scanners": data.get("ignored_scanners") or [],
         "training": tracker.training_status() if tracker else None,
         "spot_reference": data.get("spot_reference"),
         "spot_capture": (
@@ -529,6 +530,23 @@ class BleAreaAPI(HomeAssistantView):
             remove_tracked_sensors(hass, key)
             if resolver:
                 resolver.sync_tracked_devices(data["tracked_devices"])
+            return web.json_response(_state_payload(hass))
+
+        if action == "toggle_scanner":
+            source = str(body.get("source") or "").strip()
+            if not source:
+                return web.Response(status=400, text="source is required")
+            ignored = bool(body.get("ignored", True))
+            data = copy.deepcopy(get_data(hass))
+            cur = {str(s) for s in (data.get("ignored_scanners") or []) if s}
+            if ignored:
+                cur.add(source)
+            else:
+                cur.discard(source)
+            data["ignored_scanners"] = sorted(cur)
+            await save_data(hass, data)
+            if engine:
+                engine.set_ignored_scanners(data["ignored_scanners"])
             return web.json_response(_state_payload(hass))
 
         if action == "set_spot_reference":
@@ -848,6 +866,7 @@ async def async_setup_entry(hass: HomeAssistant, entry) -> bool:
     bucket["resolver"] = resolver
 
     engine = bucket.get("scanner_engine") or BleScannerEngine(hass, resolver)
+    engine.set_ignored_scanners(data.get("ignored_scanners") or [])
     bucket["scanner_engine"] = engine
 
     bucket.setdefault("walk_sessions", WalkSessionManager())

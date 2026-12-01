@@ -74,6 +74,19 @@ class BleScannerEngine:
         self._nearby: dict[str, dict[str, Any]] = {}
         # cached device/area registry lookup by normalized source MAC
         self._scanner_reg_cache: dict[str, dict[str, Any]] = {}
+        # ignored/disabled scanner sources
+        self._ignored_scanners: set[str] = set()
+
+    def set_ignored_scanners(self, sources: list[str] | set[str] | tuple[str, ...]) -> None:
+        self._ignored_scanners = {str(s) for s in (sources or []) if s}
+        for pair in [k for k in self._buffers if k[1] in self._ignored_scanners]:
+            del self._buffers[pair]
+        for entry in self._nearby.values():
+            scanners = entry.get("scanners") or {}
+            for src in [s for s in scanners if s in self._ignored_scanners]:
+                del scanners[src]
+        for src, info in self.scanners.items():
+            info["ignored"] = src in self._ignored_scanners
 
     def invalidate_registry_cache(self) -> None:
         self._scanner_reg_cache.clear()
@@ -217,6 +230,7 @@ class BleScannerEngine:
                 continue
             seen_sources.add(source)
             is_remote = _is_remote_scanner(scanner)
+            is_ignored = source in self._ignored_scanners
             tsld_map = getattr(scanner, "time_since_last_device_detection", None)
             adv_map = getattr(scanner, "discovered_devices_and_advertisement_data", None) or {}
             reg_meta = self._resolve_scanner_metadata(source, getattr(scanner, "name", None))
@@ -224,35 +238,36 @@ class BleScannerEngine:
             devices_heard = 0
             any_fresh = False
 
-            for raw_addr, pair_val in adv_map.items():
-                if not isinstance(pair_val, (tuple, list)) or len(pair_val) != 2:
-                    continue
-                ble_dev, adv_data = pair_val
-                rssi = getattr(adv_data, "rssi", None)
-                if rssi is None:
-                    rssi = getattr(ble_dev, "rssi", None)
-                if not isinstance(rssi, (int, float)) or rssi >= 0 or rssi < -127:
-                    continue
-                rssi_int = int(round(rssi))
-                norm_mac = normalize_mac(raw_addr)
-                if not norm_mac:
-                    continue
+            if not is_ignored:
+                for raw_addr, pair_val in adv_map.items():
+                    if not isinstance(pair_val, (tuple, list)) or len(pair_val) != 2:
+                        continue
+                    ble_dev, adv_data = pair_val
+                    rssi = getattr(adv_data, "rssi", None)
+                    if rssi is None:
+                        rssi = getattr(ble_dev, "rssi", None)
+                    if not isinstance(rssi, (int, float)) or rssi >= 0 or rssi < -127:
+                        continue
+                    rssi_int = int(round(rssi))
+                    norm_mac = normalize_mac(raw_addr)
+                    if not norm_mac:
+                        continue
 
-                if not self._is_fresh_packet(
-                    source, raw_addr, norm_mac, rssi_int, scanner, tsld_map, is_remote, now_mono, stale_timeout
-                ):
-                    continue
+                    if not self._is_fresh_packet(
+                        source, raw_addr, norm_mac, rssi_int, scanner, tsld_map, is_remote, now_mono, stale_timeout
+                    ):
+                        continue
 
-                any_fresh = True
-                devices_heard += 1
-                mdata = getattr(adv_data, "manufacturer_data", None)
-                dev_key = self.resolver.resolve(norm_mac, mdata, now=now_mono)
-                if dev_key is not None:
-                    buf = self._buffers.setdefault((dev_key, source), deque(maxlen=128))
-                    buf.append((now_mono, rssi_int))
-                    fresh_by_device.setdefault(dev_key, {})[source] = rssi_int
-                elif rssi_int >= rssi_filter:
-                    self._record_nearby(norm_mac, ble_dev, adv_data, mdata, rssi_int, source, now_mono)
+                    any_fresh = True
+                    devices_heard += 1
+                    mdata = getattr(adv_data, "manufacturer_data", None)
+                    dev_key = self.resolver.resolve(norm_mac, mdata, now=now_mono)
+                    if dev_key is not None:
+                        buf = self._buffers.setdefault((dev_key, source), deque(maxlen=128))
+                        buf.append((now_mono, rssi_int))
+                        fresh_by_device.setdefault(dev_key, {})[source] = rssi_int
+                    elif rssi_int >= rssi_filter:
+                        self._record_nearby(norm_mac, ble_dev, adv_data, mdata, rssi_int, source, now_mono)
 
             if any_fresh or (isinstance(tsld_map, dict) and any(isinstance(v, (int, float)) and v < offline_cutoff for v in tsld_map.values())):
                 self._scanner_last_traffic[source] = now_mono
@@ -262,6 +277,7 @@ class BleScannerEngine:
             self.scanners[source] = {
                 **reg_meta,
                 "online": online,
+                "ignored": is_ignored,
                 "is_remote": is_remote,
                 "reliable_timestamps": is_remote or (isinstance(tsld_map, dict) and len(tsld_map) > 0),
                 "connectable": bool(getattr(scanner, "connectable", False)),
@@ -423,7 +439,11 @@ class BleScannerEngine:
         return result
 
     def online_scanners(self) -> set[str]:
-        return {src for src, info in self.scanners.items() if info.get("online")}
+        return {
+            src
+            for src, info in self.scanners.items()
+            if info.get("online") and not info.get("ignored") and src not in self._ignored_scanners
+        }
 
     def scanner_health_list(self) -> list[dict[str, Any]]:
         return sorted(
