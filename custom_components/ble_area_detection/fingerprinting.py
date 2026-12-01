@@ -1,12 +1,14 @@
 """Walk-based BLE zone fingerprinting (raw dBm MLP classifier + spot normalization)."""
 from __future__ import annotations
 
+import asyncio
+import copy
 import logging
 import math
 import statistics
 import time
 import uuid
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 from scipy.optimize import minimize
@@ -86,7 +88,12 @@ def aggregate_spot_samples(samples: list[dict[str, float]]) -> dict[str, float]:
 class ZoneNeuralModel:
     """Regularized 2-layer MLP classifier + masked per-zone OOD distance guard."""
 
-    def __init__(self, zones: dict[str, dict[str, Any]]) -> None:
+    def __init__(
+        self,
+        zones: dict[str, dict[str, Any]],
+        *,
+        progress_cb: Callable[[int, int], None] | None = None,
+    ) -> None:
         self.receivers: list[str] = []
         self.zone_names: list[str] = []
         self.single_zone: str | None = None
@@ -97,7 +104,7 @@ class ZoneNeuralModel:
         self.b1: np.ndarray | None = None
         self.w2: np.ndarray | None = None
         self.b2: np.ndarray | None = None
-        self._fit(zones)
+        self._fit(zones, progress_cb=progress_cb)
 
     @staticmethod
     def _sample_rssi(sample: Any) -> dict[str, float] | None:
@@ -106,7 +113,12 @@ class ZoneNeuralModel:
         r = sample.get("rssi")
         return r if isinstance(r, dict) and r else None
 
-    def _fit(self, zones: dict[str, dict[str, Any]]) -> None:
+    def _fit(
+        self,
+        zones: dict[str, dict[str, Any]],
+        *,
+        progress_cb: Callable[[int, int], None] | None = None,
+    ) -> None:
         non_empty = {
             z: zd
             for z, zd in zones.items()
@@ -200,7 +212,26 @@ class ZoneNeuralModel:
 
             return float(loss), np.concatenate([dw1.ravel(), db1, dw2.ravel(), db2])
 
-        res = minimize(_loss_and_grad, theta0, jac=True, method="L-BFGS-B", options={"maxiter": 80})
+        maxiter = 80
+        if progress_cb is not None:
+            progress_cb(0, maxiter)
+        step = [0]
+
+        def _on_iter(_xk: np.ndarray) -> None:
+            step[0] = min(maxiter, step[0] + 1)
+            if progress_cb is not None:
+                progress_cb(step[0], maxiter)
+
+        res = minimize(
+            _loss_and_grad,
+            theta0,
+            jac=True,
+            method="L-BFGS-B",
+            options={"maxiter": maxiter},
+            callback=_on_iter if progress_cb is not None else None,
+        )
+        if progress_cb is not None:
+            progress_cb(maxiter, maxiter)
         th = res.x
         self.w1 = th[:s1].reshape(d_in, h)
         self.b1 = th[s1:s2]
@@ -303,6 +334,9 @@ class FingerprintTracker:
         self._unknown_streak: dict[str, int] = {}
         self._model: ZoneNeuralModel | None = None
         self._model_sig: tuple | None = None
+        self._training_task: asyncio.Task | None = None
+        self._training_sig: tuple | None = None
+        self._training_progress: dict[str, Any] | None = None
 
     def clear_entity(self, entity: str) -> None:
         self._probs.pop(entity, None)
@@ -310,11 +344,92 @@ class FingerprintTracker:
         self._challenge.pop(entity, None)
         self._unknown_streak.pop(entity, None)
 
+    @staticmethod
+    def zones_signature(zones: dict[str, dict[str, Any]]) -> tuple:
+        return tuple(
+            sorted((z, len(zd.get("samples") or []), zd.get("updated_at", 0)) for z, zd in zones.items())
+        )
+
+    def get_cached_model(self) -> ZoneNeuralModel | None:
+        return self._model
+
+    def needs_training(self, zones: dict[str, dict[str, Any]]) -> bool:
+        if not any(isinstance(zd, dict) and zd.get("samples") for zd in zones.values()):
+            return False
+        return self._model is None or self.zones_signature(zones) != self._model_sig
+
+    def training_status(self) -> dict[str, Any] | None:
+        if self._training_task is None or self._training_task.done():
+            return None
+        return dict(self._training_progress) if self._training_progress else None
+
     def get_model(self, zones: dict[str, dict[str, Any]]) -> ZoneNeuralModel:
-        sig = tuple(sorted((z, len(zd.get("samples") or []), zd.get("updated_at", 0)) for z, zd in zones.items()))
+        sig = self.zones_signature(zones)
         if self._model is None or sig != self._model_sig:
             self._model = ZoneNeuralModel(zones)
             self._model_sig = sig
+        return self._model
+
+    def start_background_training(self, hass: Any, zones: dict[str, dict[str, Any]]) -> asyncio.Task | None:
+        if not self.needs_training(zones):
+            return None
+        sig = self.zones_signature(zones)
+        if self._training_task is not None and not self._training_task.done() and self._training_sig == sig:
+            return self._training_task
+
+        zones_copy = copy.deepcopy(zones)
+        zone_count = sum(1 for zd in zones_copy.values() if isinstance(zd, dict) and zd.get("samples"))
+        self._training_sig = sig
+        self._training_progress = {
+            "active": True,
+            "step": 0,
+            "total": 80,
+            "pct": 0,
+            "zones": zone_count,
+        }
+
+        def _on_progress(step: int, total: int) -> None:
+            if self._training_sig == sig:
+                self._training_progress = {
+                    "active": True,
+                    "step": step,
+                    "total": total,
+                    "pct": min(100, int(round(100 * step / max(1, total)))),
+                    "zones": zone_count,
+                }
+
+        def _fit_sync() -> ZoneNeuralModel:
+            return ZoneNeuralModel(zones_copy, progress_cb=_on_progress)
+
+        async def _runner() -> ZoneNeuralModel | None:
+            try:
+                if hasattr(hass, "async_add_executor_job"):
+                    model = await hass.async_add_executor_job(_fit_sync)
+                else:
+                    model = await asyncio.to_thread(_fit_sync)
+                if self._training_sig == sig:
+                    self._model = model
+                    self._model_sig = sig
+                return model
+            finally:
+                if self._training_sig == sig:
+                    self._training_progress = None
+                    self._training_task = None
+
+        if hasattr(hass, "async_create_task"):
+            task = hass.async_create_task(_runner())
+        else:
+            task = asyncio.create_task(_runner())
+        self._training_task = task
+        return task
+
+    async def async_ensure_model(self, hass: Any, zones: dict[str, dict[str, Any]]) -> ZoneNeuralModel | None:
+        sig = self.zones_signature(zones)
+        if self._model is not None and sig == self._model_sig:
+            return self._model
+        task = self.start_background_training(hass, zones)
+        if task is not None:
+            await task
         return self._model
 
     def update(

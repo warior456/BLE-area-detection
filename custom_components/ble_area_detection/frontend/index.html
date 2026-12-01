@@ -114,6 +114,15 @@
 
     <div class="card">
       <h2>Calibrated Areas &amp; Live Match</h2>
+      <div id="trainProgressWrap" style="display:none; margin-bottom:10px; padding:8px 10px; border:1px solid var(--border); border-radius:8px; background:rgba(3,169,244,.06);">
+        <div class="row" style="justify-content:space-between; margin-bottom:5px;">
+          <span id="trainProgressText" class="hint" style="color:var(--text);">Training room model…</span>
+          <span id="trainProgressPct" class="hint">0%</span>
+        </div>
+        <div style="height:6px; border-radius:999px; background:var(--border); overflow:hidden;">
+          <div id="trainProgressBar" style="height:100%; width:0%; background:var(--accent); transition:width .18s ease;"></div>
+        </div>
+      </div>
       <div id="liveMatch" class="row" style="margin-bottom:10px;"></div>
       <div id="zonesList" class="hint">No areas calibrated yet.</div>
     </div>
@@ -374,7 +383,7 @@
         if (!personsDraft) personsDraft = JSON.parse(JSON.stringify((data.persons && data.persons.configured) || {}));
         document.getElementById("savePersonsBtn").disabled = false;
         render();
-        schedulePoll(Boolean((data.sessions || []).length || data.spot_capture));
+        schedulePoll(Boolean((data.sessions || []).length || data.spot_capture || (data.training && data.training.active)));
       } catch (e) {
         showLoadError(`Connection error (${e && e.message ? e.message : "offline"})… retrying`);
         schedulePoll(false, true);
@@ -393,7 +402,7 @@
       }
       data = await res.json();
       render();
-      schedulePoll(Boolean((data.sessions || []).length || data.spot_capture));
+      schedulePoll(Boolean((data.sessions || []).length || data.spot_capture || (data.training && data.training.active)));
       return data;
     }
 
@@ -526,6 +535,19 @@
         cfSel.value = "";
         cfSel.dataset.optKey = "";
         cbar.style.display = "none";
+      }
+
+      const tr = data.training;
+      const trWrap = document.getElementById("trainProgressWrap");
+      if (tr && tr.active) {
+        const pct = Math.max(0, Math.min(100, Number(tr.pct || 0)));
+        document.getElementById("trainProgressText").textContent =
+          `Training room model (${tr.zones || 0} rooms)…`;
+        document.getElementById("trainProgressPct").textContent = `${pct}%`;
+        document.getElementById("trainProgressBar").style.width = `${pct}%`;
+        trWrap.style.display = "block";
+      } else {
+        trWrap.style.display = "none";
       }
 
       document.getElementById("liveMatch").innerHTML = Object.entries(liveMap).map(([d, info]) => {

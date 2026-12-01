@@ -204,7 +204,9 @@ def _state_payload(hass) -> dict:
             if ha_name:
                 aliases[d] = ha_name
 
-    model = tracker.get_model(zones) if (tracker and zones) else None
+    model = tracker.get_cached_model() if (tracker and zones) else None
+    if tracker and zones and tracker.needs_training(zones):
+        tracker.start_background_training(hass, zones)
     zones_out = [
         {
             "name": zn,
@@ -293,6 +295,7 @@ def _state_payload(hass) -> dict:
         "tracked_devices": tracked,
         "device_aliases": aliases,
         "device_offsets": offsets,
+        "training": tracker.training_status() if tracker else None,
         "spot_reference": data.get("spot_reference"),
         "spot_capture": (
             {
@@ -665,6 +668,8 @@ async def _tracking_loop(hass: HomeAssistant) -> None:
             data = get_data(hass)
             zones = data.get("zones") or {}
             has_samples = any(isinstance(zd, dict) and zd.get("samples") for zd in zones.values())
+            if has_samples and tracker.needs_training(zones):
+                await tracker.async_ensure_model(hass, zones)
             tracked = data.get("tracked_devices") or {}
             offsets = data.get("device_offsets") or {}
             online_scanners = engine.online_scanners()

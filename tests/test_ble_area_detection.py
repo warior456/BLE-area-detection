@@ -438,3 +438,22 @@ def test_aggregate_spot_samples_and_offset():
         {"r1": -66.5, "r2": -81.0},
     ])
     assert fp.compute_spot_offset(agg_ref, agg_target) == -6.0
+
+
+def test_async_training_and_progress_clears_when_done():
+    import asyncio
+
+    zones = {
+        "Kitchen": {"samples": [{"rssi": {"r1": -55, "r2": -82}}, {"rssi": {"r1": -57, "r2": -80}}]},
+        "Living": {"samples": [{"rssi": {"r1": -82, "r2": -56}}, {"rssi": {"r1": -80, "r2": -58}}]},
+    }
+    tracker = fp.FingerprintTracker()
+    assert tracker.needs_training(zones) is True
+    assert tracker.get_cached_model() is None
+
+    hass = SimpleNamespace()
+    model = asyncio.run(tracker.async_ensure_model(hass, zones))
+    assert model is not None
+    assert tracker.needs_training(zones) is False
+    assert tracker.training_status() is None
+    assert model.predict({"r1": -56, "r2": -81})["zone"] == "Kitchen"
