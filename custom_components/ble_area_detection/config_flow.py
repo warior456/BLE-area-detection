@@ -7,22 +7,32 @@ import voluptuous as vol
 
 from .const import (
     DEFAULT_AGGREGATION_MODE,
-    DEFAULT_POLL_INTERVAL_S,
     DEFAULT_RSSI_FILTER_DBM,
     DEFAULT_SMOOTHING_WINDOW_S,
     DEFAULT_STALE_TIMEOUT_S,
     DEFAULT_UNKNOWN_THRESHOLD,
-    DEFAULT_WALK_POLL_INTERVAL_S,
     DOMAIN,
     OPTION_AGGREGATION_MODE,
-    OPTION_POLL_INTERVAL,
     OPTION_RSSI_FILTER,
     OPTION_SHOW_SIDEBAR_PANEL,
     OPTION_SMOOTHING_WINDOW,
     OPTION_STALE_TIMEOUT,
     OPTION_UNKNOWN_THRESHOLD,
-    OPTION_WALK_POLL_INTERVAL,
 )
+
+
+def _has_bluetooth_scanners(hass) -> bool:
+    """Return True when Home Assistant's bluetooth stack has at least one scanner."""
+    try:
+        from homeassistant.components import bluetooth
+
+        if hasattr(bluetooth, "async_scanner_count"):
+            return int(bluetooth.async_scanner_count(hass)) > 0
+        if hasattr(bluetooth, "async_current_scanners"):
+            return len(bluetooth.async_current_scanners(hass) or ()) > 0
+    except Exception:
+        return False
+    return False
 
 
 class BleAreaLearningConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -33,7 +43,17 @@ class BleAreaLearningConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input=None):
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
-        return self.async_create_entry(title="BLE Area Detection", data={})
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if not _has_bluetooth_scanners(self.hass):
+                errors["base"] = "no_bluetooth_scanners"
+            else:
+                return self.async_create_entry(title="BLE Area Detection", data={})
+        return self.async_show_form(
+            step_id="user",
+            data_schema=vol.Schema({}),
+            errors=errors,
+        )
 
     @staticmethod
     @callback
@@ -58,14 +78,6 @@ class BleAreaLearningOptionsFlow(config_entries.OptionsFlow):
                     OPTION_SHOW_SIDEBAR_PANEL,
                     default=opts.get(OPTION_SHOW_SIDEBAR_PANEL, True),
                 ): bool,
-                vol.Required(
-                    OPTION_POLL_INTERVAL,
-                    default=opts.get(OPTION_POLL_INTERVAL, DEFAULT_POLL_INTERVAL_S),
-                ): vol.All(vol.Coerce(float), vol.Range(min=0.25, max=10.0)),
-                vol.Required(
-                    OPTION_WALK_POLL_INTERVAL,
-                    default=opts.get(OPTION_WALK_POLL_INTERVAL, DEFAULT_WALK_POLL_INTERVAL_S),
-                ): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=2.0)),
                 vol.Required(
                     OPTION_STALE_TIMEOUT,
                     default=opts.get(OPTION_STALE_TIMEOUT, DEFAULT_STALE_TIMEOUT_S),

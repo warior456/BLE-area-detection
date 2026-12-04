@@ -6,6 +6,9 @@
         "description": "Set up map-free walk-based BLE area detection using Home Assistant's native Bluetooth scanners and proxies."
       }
     },
+    "error": {
+      "no_bluetooth_scanners": "No active Home Assistant Bluetooth scanners or proxies were found. Enable the Bluetooth integration (or an ESPHome/Shelly proxy) and try again."
+    },
     "abort": {
       "single_instance_allowed": "Already configured. Only a single instance is allowed."
     }
@@ -15,13 +18,19 @@
       "init": {
         "data": {
           "show_sidebar_panel": "Show sidebar panel",
-          "poll_interval": "Normal polling interval (seconds)",
-          "walk_poll_interval": "Walk-learning polling interval (seconds)",
           "stale_timeout": "Device stale timeout (seconds)",
           "smoothing_window": "RSSI smoothing window (seconds)",
           "aggregation_mode": "Packet aggregation mode (median or mean)",
           "rssi_filter": "Nearby discovery RSSI filter (dBm)",
           "unknown_threshold": "Unknown-area distance threshold"
+        },
+        "data_description": {
+          "show_sidebar_panel": "Display the BLE Areas calibration panel in the Home Assistant sidebar.",
+          "stale_timeout": "How long a scanner reading stays valid before expiring without new packets (polling intervals can be tuned in the BLE Areas panel).",
+          "smoothing_window": "Rolling time window used to smooth live RSSI readings before matching.",
+          "aggregation_mode": "Use median to ignore RSSI spikes, or mean for slow-advertising beacons.",
+          "rssi_filter": "Minimum signal strength required for untracked devices to appear in Nearby discovery.",
+          "unknown_threshold": "Maximum standardized distance to calibrated rooms before reporting unknown."
         }
       }
     }
