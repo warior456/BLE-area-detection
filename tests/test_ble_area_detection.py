@@ -499,3 +499,139 @@ def test_per_device_away_timeout_in_pick_tracker():
     )
     assert picked2 is None
     assert statuses2["tag_1"] == "not seen"
+
+
+def test_config_and_options_flow(monkeypatch):
+    import asyncio
+    from ble_area_detection import config_flow as cf
+
+    class _AbortFlow(Exception):
+        def __init__(self, reason):
+            self.reason = reason
+
+    class _FlowMixin:
+        def __init__(self, hass=None, already_configured=False):
+            self.hass = hass or SimpleNamespace()
+            self._already = already_configured
+            self._unique_id = None
+
+        async def async_set_unique_id(self, uid):
+            self._unique_id = uid
+
+        def _abort_if_unique_id_configured(self):
+            if self._already:
+                raise _AbortFlow("single_instance_allowed")
+
+        def async_show_form(self, *, step_id, data_schema=None, errors=None):
+            return {"type": "form", "step_id": step_id, "data_schema": data_schema, "errors": errors or {}}
+
+        def async_create_entry(self, *, title, data):
+            return {"type": "create_entry", "title": title, "data": data}
+
+    class _TestConfigFlow(_FlowMixin, cf.BleAreaLearningConfigFlow):
+        pass
+
+    class _TestOptionsFlow(cf.BleAreaLearningOptionsFlow, _FlowMixin):
+        pass
+
+    # 1. Initial form step
+    flow = _TestConfigFlow()
+    res_form = asyncio.run(flow.async_step_user(None))
+    assert res_form["type"] == "form"
+    assert res_form["step_id"] == "user"
+
+    # 2. Submit fails cleanly when no Bluetooth scanners are available
+    monkeypatch.setattr(cf, "_has_bluetooth_scanners", lambda hass: False)
+    res_err = asyncio.run(flow.async_step_user({}))
+    assert res_err["type"] == "form"
+    assert res_err["errors"] == {"base": "no_bluetooth_scanners"}
+
+    # 3. Submit succeeds when Bluetooth scanners are present
+    monkeypatch.setattr(cf, "_has_bluetooth_scanners", lambda hass: True)
+    res_ok = asyncio.run(flow.async_step_user({}))
+    assert res_ok == {"type": "create_entry", "title": "BLE Area Detection", "data": {}}
+
+    # 4. Already configured aborts with single_instance_allowed
+    dup_flow = _TestConfigFlow(already_configured=True)
+    try:
+        asyncio.run(dup_flow.async_step_user(None))
+        assert False, "Expected _AbortFlow"
+    except _AbortFlow as exc:
+        assert exc.reason == "single_instance_allowed"
+
+    # 5. Options flow excludes polling intervals and saves options
+    entry = SimpleNamespace(options={"show_sidebar_panel": True})
+    opt_flow = _TestOptionsFlow(config_entry=entry)
+    opt_form = asyncio.run(opt_flow.async_step_init(None))
+    assert opt_form["type"] == "form"
+    assert "poll_interval" not in opt_form["data_schema"]
+    assert "walk_poll_interval" not in opt_form["data_schema"]
+    opt_saved = asyncio.run(opt_flow.async_step_init({"show_sidebar_panel": False, "stale_timeout": 30.0}))
+    assert opt_saved["type"] == "create_entry"
+    assert opt_saved["data"]["show_sidebar_panel"] is False
+
+
+def test_async_setup_services_and_entity_classes():
+    import asyncio
+    import ble_area_detection as init_mod
+    from ble_area_detection.models import BleAreaRuntimeData
+    from ble_area_detection.sensor import BleAreaPersonSensor, BleAreaZoneSensor, ensure_person_sensors
+
+    # 1. async_setup registers all three domain services
+    registered = {}
+
+    class _Services:
+        @staticmethod
+        def has_service(domain, name):
+            return (domain, name) in registered
+
+        @staticmethod
+        def async_register(domain, name, fn):
+            registered[(domain, name)] = fn
+
+    hass_setup = SimpleNamespace(services=_Services())
+    assert asyncio.run(init_mod.async_setup(hass_setup, {})) is True
+    assert set(registered.keys()) == {
+        ("ble_area_detection", "zone_calibration_start"),
+        ("ble_area_detection", "zone_calibration_stop"),
+        ("ble_area_detection", "zone_calibration_clear"),
+    }
+
+    # 2. BleAreaZoneSensor and BleAreaPersonSensor follow Bronze naming & unique_id
+    z_ent = BleAreaZoneSensor("Bureau", "bureau")
+    assert z_ent._attr_has_entity_name is True
+    assert z_ent._attr_unique_id == "ble_area_zone_bureau"
+
+    added = []
+    rt = BleAreaRuntimeData(
+        data={
+            "zones": {"Bureau": {"samples": []}},
+            "tracked_devices": {"irk_abc": {"key": "irk_abc", "name": "Phone"}},
+            "device_aliases": {"irk_abc": "Phone"},
+            "persons": {"person.matteo": {"trackers": [{"key": "irk_abc", "kind": "phone", "charging": None}]}},
+            "tracking": {"dwell_s": 0, "still_min": 10, "moved_recent_s": 120, "stale_s": 120},
+        },
+        live={"irk_abc": {"zone": "Bureau", "conf": 0.99, "updated": time.time()}},
+        _async_add_entities=lambda ents, update_before_add=True: added.extend(ents),
+    )
+    entry = SimpleNamespace(runtime_data=rt)
+    states_map = {
+        "person.matteo": SimpleNamespace(state="home", attributes={"friendly_name": "Matteo"}),
+        "sensor.phone_ble_area": SimpleNamespace(state="Bureau", attributes={}),
+    }
+    hass = SimpleNamespace(
+        config_entries=SimpleNamespace(async_entries=lambda dom: [entry] if dom == "ble_area_detection" else []),
+        states=SimpleNamespace(get=lambda eid: states_map.get(eid), async_set=lambda *a, **k: None, async_remove=lambda *a: None),
+        bus=SimpleNamespace(async_fire=lambda *a, **k: None),
+    )
+    ensure_person_sensors(hass)
+    assert len(added) == 1
+    pent = added[0]
+    assert isinstance(pent, BleAreaPersonSensor)
+    assert pent._attr_has_entity_name is True
+    assert pent._attr_unique_id == "ble_area_person_matteo_area"
+    pent.async_write_ha_state = lambda: None
+
+    pt = PersonTracker(hass)
+    pt.tick(time.time())
+    assert pent.native_value == "Bureau"
