@@ -74,9 +74,26 @@ Under **Polling & Signal Settings**, the defaults (`1.0 s` normal poll, `0.25 s`
 
 ## Services (For Automations)
 
-- `ble_area_detection.zone_calibration_start` — Start recording a walk (`zone`, `device` or `person`, `floor`, `append`).
-- `ble_area_detection.zone_calibration_stop` — Stop recording and save samples (`device`, `person`, or `zone`).
-- `ble_area_detection.zone_calibration_clear` — Delete learned samples for a room (`zone`).
+- **`ble_area_detection.zone_calibration_start`** — Start recording BLE signal samples while walking around a room.
+  - `zone` *(required)*: Area/room name to calibrate.
+  - `device` *(optional)*: Canonical tracked device key (required unless `person` is provided).
+  - `person` *(optional)*: Home Assistant `person.*` entity ID whose primary configured tracker is used.
+  - `floor` *(optional)*: Floor name (defaults to `Default`).
+  - `append` *(optional, default `true`)*: Append to existing room samples instead of replacing them.
+- **`ble_area_detection.zone_calibration_stop`** — Stop recording and save the learned fingerprint for the room.
+  - `device` *(optional)*: Tracked device key to stop.
+  - `person` *(optional)*: Person entity ID whose primary tracker is recording.
+  - `zone` *(optional)*: Stop all active walks for this zone.
+- **`ble_area_detection.zone_calibration_clear`** — Delete all learned samples for a room.
+  - `zone` *(required)*: Name of the room to clear.
+
+---
+
+## Removing the Integration
+
+1. Go to **Settings → Devices & services → BLE Area Detection**.
+2. Click the **⋮** menu on the integration entry and select **Delete**.
+3. If installed via **HACS**, open **HACS → Integrations → BLE Area Detection → ⋮ → Remove** (or delete `/config/custom_components/ble_area_detection/` manually) and **restart Home Assistant**.
 
 ---
 
