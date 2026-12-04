@@ -19,6 +19,7 @@ from .const import (
     DOMAIN,
     ISSUE_RECALIBRATION_REQUIRED,
 )
+from .models import get_runtime
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -168,6 +169,13 @@ class _MigratingStore(Store):
 
 
 def _store(hass) -> Store:
+    rt = get_runtime(hass)
+    if rt is not None:
+        st = rt.get("_store")
+        if st is None:
+            st = _MigratingStore(hass, STORAGE_VERSION, STORAGE_KEY)
+            rt["_store"] = st
+        return st
     bucket = hass.data.setdefault(DOMAIN, {})
     st = bucket.get("_store")
     if st is None:
@@ -176,7 +184,8 @@ def _store(hass) -> Store:
 
 
 def get_data(hass) -> dict[str, Any]:
-    data = hass.data.get(DOMAIN, {}).get("data")
+    rt = get_runtime(hass)
+    data = rt.get("data") if rt is not None else None
     return data if isinstance(data, dict) else default_data()
 
 
@@ -212,7 +221,11 @@ async def load_data(hass) -> dict[str, Any]:
     else:
         data = default_data()
 
-    hass.data.setdefault(DOMAIN, {})["data"] = data
+    rt = get_runtime(hass)
+    if rt is not None:
+        rt["data"] = data
+    else:
+        hass.data.setdefault(DOMAIN, {})["data"] = data
     if had_legacy:
         await save_data(hass, data)
         _create_recalibration_issue(hass)
@@ -225,6 +238,10 @@ async def save_data(hass, data: dict[str, Any]) -> None:
     data.pop("legacy_zones_v1", None)
     data["schema_version"] = STORAGE_VERSION
     await _store(hass).async_save(data)
-    hass.data.setdefault(DOMAIN, {})["data"] = data
+    rt = get_runtime(hass)
+    if rt is not None:
+        rt["data"] = data
+    else:
+        hass.data.setdefault(DOMAIN, {})["data"] = data
     if _has_calibrated_samples(data.get("zones") or {}):
         clear_recalibration_issue(hass)

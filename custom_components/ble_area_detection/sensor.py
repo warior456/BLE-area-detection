@@ -12,6 +12,7 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.util import slugify
 
 from .const import DOMAIN
+from .models import get_runtime
 from .storage import get_data
 
 _LOGGER = logging.getLogger(__name__)
@@ -42,7 +43,8 @@ def tracked_device_name(hass, entity: str, *, include_ha_user_name: bool = True)
     tmeta = (data.get("tracked_devices") or {}).get(entity)
     if isinstance(tmeta, dict) and tmeta.get("name"):
         return str(tmeta["name"]).strip()
-    resolver = hass.data.get(DOMAIN, {}).get("resolver")
+    rt = get_runtime(hass)
+    resolver = rt.get("resolver") if rt is not None else None
     if resolver is not None:
         name = resolver.device_display_name(entity)
         if name:
@@ -67,7 +69,8 @@ def entity_target(hass, entity: str, suffix: str, label: str) -> tuple[str, str]
 
 
 def find_via_device(hass, entity: str) -> dict | None:
-    resolver = hass.data.get(DOMAIN, {}).get("resolver")
+    rt = get_runtime(hass)
+    resolver = rt.get("resolver") if rt is not None else None
     if resolver is None:
         return None
     pble = resolver.private_ble_entries.get(entity)
@@ -84,7 +87,8 @@ def apply_device_alias(hass, entity: str, alias: str) -> None:
     """Rename a tracked device's HA sensors and device entry."""
     ent_reg = er.async_get(hass)
     dev_reg = dr.async_get(hass)
-    sensors_cache = hass.data.get(DOMAIN, {}).get("sensors") or {}
+    rt = get_runtime(hass)
+    sensors_cache = (rt.get("sensors") if rt is not None else None) or {}
 
     clean = str(alias or "").strip()
     effective = clean or tracked_device_name(hass, entity, include_ha_user_name=False) or entity
@@ -140,7 +144,9 @@ def ensure_sensors_for_entity(hass, entity: str, sensors_cache: dict, new_sensor
 
 def sync_tracked_sensors(hass) -> None:
     """Ensure BleAreaSensor entities exist for all currently tracked devices."""
-    bucket = hass.data.setdefault(DOMAIN, {})
+    bucket = get_runtime(hass)
+    if bucket is None:
+        return
     sensors_cache = bucket.setdefault("sensors", {})
     add_cb = bucket.get("_async_add_entities")
     new_sensors: list[BleAreaSensor] = []
@@ -152,7 +158,8 @@ def sync_tracked_sensors(hass) -> None:
 
 def remove_tracked_sensors(hass, entity: str) -> None:
     """Remove cached sensors and HA entity registry entries for an untracked device."""
-    sensors_cache = hass.data.get(DOMAIN, {}).get("sensors") or {}
+    rt = get_runtime(hass)
+    sensors_cache = (rt.get("sensors") if rt is not None else None) or {}
     try:
         ent_reg = er.async_get(hass)
     except Exception:
@@ -238,7 +245,9 @@ def _matching_area_id(hass, zone_name: str) -> str | None:
 
 def ensure_zone_sensors(hass) -> None:
     """Create missing BleAreaZoneSensor entities and assign their HA Area."""
-    bucket = hass.data.setdefault(DOMAIN, {})
+    bucket = get_runtime(hass)
+    if bucket is None:
+        return
     zone_sensors = bucket.setdefault("zone_sensors", {})
     add_cb = bucket.get("_async_add_entities")
     zones = get_data(hass).get("zones") or {}
@@ -273,7 +282,9 @@ def ensure_zone_sensors(hass) -> None:
 
 
 async def async_setup_entry(hass, config_entry, async_add_entities):
-    bucket = hass.data.setdefault(DOMAIN, {})
+    bucket = getattr(config_entry, "runtime_data", None) or get_runtime(hass)
+    if bucket is None:
+        return
     bucket["_async_add_entities"] = async_add_entities
     sync_tracked_sensors(hass)
     ensure_zone_sensors(hass)

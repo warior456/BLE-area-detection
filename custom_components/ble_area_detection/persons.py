@@ -7,6 +7,7 @@ import re
 import time
 
 from .const import DOMAIN
+from .models import get_runtime
 from .sensor import alias_slug
 from .storage import DEFAULT_TRACKING, get_data
 
@@ -127,7 +128,8 @@ class PersonTracker:
         from .sensor import resolve_device_alias
         data = get_data(self.hass)
         raw_to_slug, slug_to_raw = {}, {}
-        live_map = self.hass.data.get(DOMAIN, {}).get("live") or {}
+        rt = get_runtime(self.hass)
+        live_map = (rt.get("live") if rt is not None else None) or {}
         keys = (
             set(live_map.keys())
             | set((data.get("device_aliases") or {}).keys())
@@ -165,7 +167,8 @@ class PersonTracker:
         except Exception:
             pass
 
-        sensors_cache = self.hass.data.get(DOMAIN, {}).get("sensors") or {}
+        rt = get_runtime(self.hass)
+        sensors_cache = (rt.get("sensors") if rt is not None else None) or {}
         ent = sensors_cache.get(f"sensor.{key}_ble_area") or sensors_cache.get(f"sensor.{raw_key}_ble_area")
         if zone is None and ent is not None:
             st = self.hass.states.get(ent.entity_id)
@@ -198,7 +201,8 @@ class PersonTracker:
         cfg = {**DEFAULT_TRACKING, **(data.get("tracking") or {})}
         raw_to_slug, slug_to_raw = self._alias_maps()
 
-        live_raw = self.hass.data.get(DOMAIN, {}).get("live") or {}
+        rt = get_runtime(self.hass)
+        live_raw = (rt.get("live") if rt is not None else None) or {}
         live_by_key = dict(live_raw)
         for ent, rec in live_raw.items():
             if ent in raw_to_slug:
@@ -249,7 +253,8 @@ class PersonTracker:
                     "person": pid, "from": old, "to": d.value, "tracker": key,
                 })
 
-        zone_sensors = self.hass.data.get(DOMAIN, {}).get("zone_sensors") or {}
+        rt = get_runtime(self.hass)
+        zone_sensors = (rt.get("zone_sensors") if rt is not None else None) or {}
         for zname, cnt in zone_counts.items():
             zslug = re.sub(r"[^a-z0-9]+", "_", zname.lower()).strip("_")
             if not zslug:

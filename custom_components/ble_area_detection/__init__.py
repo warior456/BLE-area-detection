@@ -51,6 +51,7 @@ from .identity import (
     canonical_mac_key,
     normalize_mac,
 )
+from .models import BleAreaConfigEntry, BleAreaRuntimeData, get_runtime
 from .persons import KINDS, PersonTracker
 from .sensor import (
     apply_device_alias,
@@ -68,7 +69,7 @@ FRONTEND_DIR = Path(__file__).parent / "frontend"
 
 
 def _effective_ble_config(hass) -> dict:
-    bucket = hass.data.get(DOMAIN, {})
+    bucket = get_runtime(hass) or {}
     data_cfg = (get_data(hass).get("ble_config") or {})
     entry = bucket.get("config_entry")
     opts = getattr(entry, "options", {}) if entry is not None else {}
@@ -89,7 +90,8 @@ def _effective_ble_config(hass) -> dict:
 
 
 def _update_sensor_state(hass, cache_key: str, state: str, attrs: dict | None = None) -> None:
-    sensors = hass.data.get(DOMAIN, {}).get("sensors") or {}
+    rt = get_runtime(hass)
+    sensors = (rt.get("sensors") if rt is not None else None) or {}
     ent = sensors.get(cache_key)
     if ent is None:
         return
@@ -109,7 +111,7 @@ async def _save_walk_samples(
     floor_override: str | None = None,
     append_override: bool | None = None,
 ) -> dict:
-    bucket = hass.data.get(DOMAIN, {})
+    bucket = get_runtime(hass) or {}
     zone = str(zone_override or session["zone"]).strip() or session["zone"]
     floor = str(floor_override or session["floor"]).strip() or DEFAULT_FLOOR_NAME
     append = session["append"] if append_override is None else bool(append_override)
@@ -124,7 +126,9 @@ async def _save_walk_samples(
     await save_data(hass, data)
     ensure_zone_sensors(hass)
     tracker: FingerprintTracker | None = bucket.get("fp_tracker")
-    model = tracker.get_model(data["zones"]) if tracker else None
+    model = tracker.get_cached_model() if tracker else None
+    if tracker and tracker.needs_training(data["zones"]):
+        tracker.start_background_training(hass, data["zones"])
     return {
         "zone": zone,
         "device": session["device"],
@@ -136,7 +140,7 @@ async def _save_walk_samples(
 
 
 async def _stop_walk_and_save(hass, device: str) -> dict | None:
-    bucket = hass.data.get(DOMAIN, {})
+    bucket = get_runtime(hass) or {}
     mgr: WalkSessionManager | None = bucket.get("walk_sessions")
     if not mgr:
         return None
@@ -147,7 +151,7 @@ async def _stop_walk_and_save(hass, device: str) -> dict | None:
 
 
 def _state_payload(hass) -> dict:
-    bucket = hass.data.get(DOMAIN, {})
+    bucket = get_runtime(hass) or {}
     data = get_data(hass)
     zones = data.get("zones") or {}
     tracked = data.get("tracked_devices") or {}
@@ -362,7 +366,9 @@ class BleAreaAPI(HomeAssistantView):
             return web.Response(status=400, text="Bad JSON")
 
         action = str(body.get("action") or "").strip().lower()
-        bucket = hass.data.get(DOMAIN, {})
+        bucket = get_runtime(hass)
+        if bucket is None:
+            return web.Response(status=503, text="Integration not loaded")
         mgr: WalkSessionManager | None = bucket.get("walk_sessions")
         resolver: IdentityResolver | None = bucket.get("resolver")
         engine: BleScannerEngine | None = bucket.get("scanner_engine")
@@ -691,7 +697,9 @@ class BleAreaAPI(HomeAssistantView):
 
 
 async def _tracking_loop(hass: HomeAssistant) -> None:
-    bucket = hass.data[DOMAIN]
+    bucket = get_runtime(hass)
+    if bucket is None:
+        return
     mgr: WalkSessionManager = bucket["walk_sessions"]
     tracker: FingerprintTracker = bucket["fp_tracker"]
     live: dict = bucket["live"]
@@ -869,7 +877,10 @@ def _register_services(hass: HomeAssistant) -> None:
         return None
 
     async def _start(call):
-        mgr: WalkSessionManager = hass.data[DOMAIN]["walk_sessions"]
+        rt = get_runtime(hass)
+        mgr: WalkSessionManager | None = rt.get("walk_sessions") if rt is not None else None
+        if not mgr:
+            raise ValueError("BLE Area Detection is not loaded")
         zone = str(call.data.get("zone") or "").strip()
         dev = _resolve_device(call)
         if not zone or not dev:
@@ -877,7 +888,10 @@ def _register_services(hass: HomeAssistant) -> None:
         mgr.start(zone, dev, floor=call.data.get("floor"), append=bool(call.data.get("append", True)))
 
     async def _stop(call):
-        mgr: WalkSessionManager = hass.data[DOMAIN]["walk_sessions"]
+        rt = get_runtime(hass)
+        mgr: WalkSessionManager | None = rt.get("walk_sessions") if rt is not None else None
+        if not mgr:
+            raise ValueError("BLE Area Detection is not loaded")
         dev = _resolve_device(call)
         zone = str(call.data.get("zone") or "").strip()
         devs = [dev] if dev else (mgr.active_for_zone(zone) if zone else [])
@@ -885,6 +899,8 @@ def _register_services(hass: HomeAssistant) -> None:
             await _stop_walk_and_save(hass, d)
 
     async def _clear(call):
+        if get_runtime(hass) is None:
+            raise ValueError("BLE Area Detection is not loaded")
         zone = str(call.data.get("zone") or "").strip()
         if not zone:
             return
@@ -902,31 +918,32 @@ def _register_services(hass: HomeAssistant) -> None:
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    _register_services(hass)
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry) -> bool:
-    bucket = hass.data.setdefault(DOMAIN, {})
-    bucket["config_entry"] = entry
+async def async_setup_entry(hass: HomeAssistant, entry: BleAreaConfigEntry) -> bool:
+    bucket = BleAreaRuntimeData(config_entry=entry)
+    entry.runtime_data = bucket
     data = await load_data(hass)
 
-    resolver = bucket.get("resolver") or IdentityResolver()
+    resolver = IdentityResolver()
     resolver.sync_private_ble_entries(hass)
     resolver.sync_tracked_devices(data.get("tracked_devices") or {})
-    bucket["resolver"] = resolver
+    bucket.resolver = resolver
 
-    engine = bucket.get("scanner_engine") or BleScannerEngine(hass, resolver)
+    engine = BleScannerEngine(hass, resolver)
     engine.set_ignored_scanners(data.get("ignored_scanners") or [])
-    bucket["scanner_engine"] = engine
+    bucket.scanner_engine = engine
 
-    bucket.setdefault("walk_sessions", WalkSessionManager())
-    bucket.setdefault("fp_tracker", FingerprintTracker())
-    bucket.setdefault("live", {})
+    bucket.walk_sessions = WalkSessionManager()
+    bucket.fp_tracker = FingerprintTracker()
+    bucket.live = {}
 
-    if not bucket.get("views_registered"):
+    if not getattr(hass, "_ble_area_views_registered", False):
         hass.http.register_view(BleAreaFrontendView())
         hass.http.register_view(BleAreaAPI())
-        bucket["views_registered"] = True
+        setattr(hass, "_ble_area_views_registered", True)
 
     if entry.options.get(OPTION_SHOW_SIDEBAR_PANEL, True):
         if DOMAIN in hass.data.get("frontend_panels", {}):
@@ -945,13 +962,10 @@ async def async_setup_entry(hass: HomeAssistant, entry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     persons = PersonTracker(hass)
-    bucket["persons"] = persons
+    bucket.persons = persons
     persons.start(entry)
 
-    old_task = bucket.pop("loop_task", None)
-    if old_task:
-        old_task.cancel()
-    bucket["loop_task"] = entry.async_create_background_task(
+    bucket.loop_task = entry.async_create_background_task(
         hass, _tracking_loop(hass), name=f"{DOMAIN}_tracking"
     )
 
@@ -979,29 +993,24 @@ async def async_setup_entry(hass: HomeAssistant, entry) -> bool:
                 except Exception:
                     pass
 
-    for key in ("_dev_reg_unsub", "_area_reg_unsub"):
-        old = bucket.pop(key, None)
-        if old:
-            old()
-    bucket["_dev_reg_unsub"] = hass.bus.async_listen("device_registry_updated", _on_reg_update)
-    bucket["_area_reg_unsub"] = hass.bus.async_listen("area_registry_updated", _on_reg_update)
-
-    _register_services(hass)
+    bucket._dev_reg_unsub = hass.bus.async_listen("device_registry_updated", _on_reg_update)
+    bucket._area_reg_unsub = hass.bus.async_listen("area_registry_updated", _on_reg_update)
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry) -> bool:
-    bucket = hass.data.get(DOMAIN, {})
-    task = bucket.pop("loop_task", None)
-    if task:
-        task.cancel()
-    persons = bucket.pop("persons", None)
-    if persons:
-        persons.stop()
-    for k in ("_dev_reg_unsub", "_area_reg_unsub"):
-        unsub = bucket.pop(k, None)
-        if unsub:
-            unsub()
+async def async_unload_entry(hass: HomeAssistant, entry: BleAreaConfigEntry) -> bool:
+    bucket = getattr(entry, "runtime_data", None) or get_runtime(hass)
+    if bucket is not None:
+        task = bucket.pop("loop_task", None)
+        if task:
+            task.cancel()
+        persons = bucket.pop("persons", None)
+        if persons:
+            persons.stop()
+        for k in ("_dev_reg_unsub", "_area_reg_unsub"):
+            unsub = bucket.pop(k, None)
+            if unsub:
+                unsub()
     if DOMAIN in hass.data.get("frontend_panels", {}):
         async_remove_panel(hass, DOMAIN)
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
