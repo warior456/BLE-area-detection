@@ -55,6 +55,7 @@ from .models import BleAreaConfigEntry, BleAreaRuntimeData, get_runtime
 from .persons import KINDS, PersonTracker
 from .sensor import (
     apply_device_alias,
+    ensure_person_sensors,
     ensure_zone_sensors,
     remove_tracked_sensors,
     sync_tracked_sensors,
@@ -459,6 +460,7 @@ class BleAreaAPI(HomeAssistantView):
             data = copy.deepcopy(get_data(hass))
             data["persons"] = persons_in
             await save_data(hass, data)
+            ensure_person_sensors(hass)
             persons_rt: PersonTracker | None = bucket.get("persons")
             if persons_rt:
                 persons_rt.tick(time.time())

@@ -211,6 +211,7 @@ class BleAreaSensor(SensorEntity):
 class BleAreaZoneSensor(SensorEntity):
     """Real HA sensor for people count in a calibrated area (auto-assigned to HA Area)."""
 
+    _attr_has_entity_name = True
     _attr_icon = "mdi:account-group"
 
     def __init__(self, zone_name: str, zslug: str) -> None:
@@ -219,6 +220,28 @@ class BleAreaZoneSensor(SensorEntity):
         self.entity_id = f"sensor.ble_area_zone_{zslug}"
         self._state = 0
         self._attrs = {"zone": zone_name}
+
+    @property
+    def native_value(self):
+        return self._state
+
+    @property
+    def extra_state_attributes(self):
+        return self._attrs
+
+
+class BleAreaPersonSensor(SensorEntity):
+    """Real HA sensor for a person's active BLE area."""
+
+    _attr_has_entity_name = True
+    _attr_icon = "mdi:account-badge"
+
+    def __init__(self, person_id: str, pslug: str, person_name: str) -> None:
+        self._attr_name = f"{person_name} BLE Area"
+        self._attr_unique_id = f"ble_area_person_{pslug}_area"
+        self.entity_id = f"sensor.ble_area_person_{pslug}_area"
+        self._state = "unknown"
+        self._attrs = {"person": person_id}
 
     @property
     def native_value(self):
@@ -281,6 +304,32 @@ def ensure_zone_sensors(hass) -> None:
         pass
 
 
+def ensure_person_sensors(hass) -> None:
+    """Create missing BleAreaPersonSensor entities for configured persons."""
+    bucket = get_runtime(hass)
+    if bucket is None:
+        return
+    add_cb = bucket.get("_async_add_entities")
+    if not callable(add_cb):
+        return
+    person_sensors = bucket.setdefault("person_sensors", {})
+    persons_cfg = get_data(hass).get("persons") or {}
+    new_ents = []
+    for pid, pcfg in persons_cfg.items():
+        if not (pcfg or {}).get("trackers") or "." not in pid:
+            continue
+        pslug = pid.split(".", 1)[1]
+        eid = f"sensor.ble_area_person_{pslug}_area"
+        if eid not in person_sensors:
+            st = hass.states.get(pid)
+            pname = (st.attributes.get("friendly_name") if st else None) or pid
+            ent = BleAreaPersonSensor(pid, pslug, pname)
+            person_sensors[eid] = ent
+            new_ents.append(ent)
+    if new_ents:
+        add_cb(new_ents, update_before_add=True)
+
+
 async def async_setup_entry(hass, config_entry, async_add_entities):
     bucket = getattr(config_entry, "runtime_data", None) or get_runtime(hass)
     if bucket is None:
@@ -288,3 +337,4 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     bucket["_async_add_entities"] = async_add_entities
     sync_tracked_sensors(hass)
     ensure_zone_sensors(hass)
+    ensure_person_sensors(hass)

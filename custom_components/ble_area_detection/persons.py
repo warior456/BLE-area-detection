@@ -235,17 +235,34 @@ class PersonTracker:
             changed = d.feed(raw, now, cfg["dwell_s"])
             self.status[pid] = {"tracker": key, "trackers": statuses, "zone": d.value}
             eid = f"sensor.ble_area_person_{pid.split('.', 1)[1]}_area"
-            seen.add(eid)
             name = person_state.attributes.get("friendly_name") if person_state else pid
-            self.hass.states.async_set(eid, d.value or "unknown", {
-                "friendly_name": f"{name} BLE Area",
-                "icon": "mdi:account-badge",
+            new_val = d.value or "unknown"
+            new_attrs = {
                 "person": pid,
                 "tracker": key,
                 "trackers": statuses,
                 "since": d.since,
-            })
-            self._published.add(eid)
+            }
+            if rt is not None and callable(rt.get("_async_add_entities")):
+                from .sensor import ensure_person_sensors
+
+                ensure_person_sensors(self.hass)
+            person_sensors = (rt.get("person_sensors") if rt is not None else None) or {}
+            pent = person_sensors.get(eid)
+            if pent is not None:
+                if pent._state != new_val or pent._attrs != new_attrs:
+                    pent._attr_name = f"{name} BLE Area"
+                    pent._state = new_val
+                    pent._attrs = new_attrs
+                    pent.async_write_ha_state()
+            else:
+                seen.add(eid)
+                self.hass.states.async_set(eid, new_val, {
+                    "friendly_name": f"{name} BLE Area",
+                    "icon": "mdi:account-badge",
+                    **new_attrs,
+                })
+                self._published.add(eid)
             if d.value in zone_counts:
                 zone_counts[d.value] += 1
             if changed and old is not None:
@@ -253,7 +270,6 @@ class PersonTracker:
                     "person": pid, "from": old, "to": d.value, "tracker": key,
                 })
 
-        rt = get_runtime(self.hass)
         zone_sensors = (rt.get("zone_sensors") if rt is not None else None) or {}
         for zname, cnt in zone_counts.items():
             zslug = re.sub(r"[^a-z0-9]+", "_", zname.lower()).strip("_")
