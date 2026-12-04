@@ -95,8 +95,3 @@ Under **Polling & Signal Settings**, the defaults (`1.0 s` normal poll, `0.25 s`
 2. Click the **⋮** menu on the integration entry and select **Delete**.
 3. If installed via **HACS**, open **HACS → Integrations → BLE Area Detection → ⋮ → Remove** (or delete `/config/custom_components/ble_area_detection/` manually) and **restart Home Assistant**.
 
----
-
-## Upgrading from v0.1.x (Bermuda)
-
-Upgrading to `v0.2.x` switches the backend from Bermuda distance sensors to Home Assistant's native `habluetooth` RSSI engine. Your existing room names, floors, device aliases, and person links are preserved, and a Home Assistant repair/banner will prompt you to re-walk each room once using native RSSI.
