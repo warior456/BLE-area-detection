@@ -25,10 +25,12 @@ jobs:
           import subprocess
 
           tag = "${{ github.ref_name }}"
-          prev = subprocess.run(
-              ["git", "describe", "--tags", "--abbrev=0", "--match", "v*", f"{tag}^"],
-              capture_output=True, text=True
-          )
+          is_prerelease = "-" in tag
+          describe_cmd = ["git", "describe", "--tags", "--abbrev=0", "--match", "v*"]
+          if not is_prerelease:
+              describe_cmd.extend(["--exclude", "*-*"])
+          describe_cmd.append(f"{tag}^")
+          prev = subprocess.run(describe_cmd, capture_output=True, text=True)
           rev_range = f"{prev.stdout.strip()}..{tag}" if prev.returncode == 0 and prev.stdout.strip() else tag
           out = subprocess.check_output(
               ["git", "log", rev_range, "--no-merges", "--pretty=format:%h\t%s"],
@@ -40,9 +42,16 @@ jobs:
               if "\t" not in line:
                   continue
               sha, subj = line.split("\t", 1)
-              m = re.match(r"^([a-zA-Z]+)(?:\([^)]*\))?:\s*(.+)$", subj.strip())
+              m = re.match(r"^([a-zA-Z]+)(?:\(([^)]*)\))?:\s*(.+)$", subj.strip())
               kind = m.group(1).lower() if m else ""
-              msg = m.group(2) if m else subj.strip()
+              scope = (m.group(2) or "").lower() if m else ""
+              msg = m.group(3) if m else subj.strip()
+              if not is_prerelease and (
+                  kind == "beta"
+                  or "beta" in scope
+                  or (kind == "chore" and "pre-release" in msg.lower())
+              ):
+                  continue
               entry = f"- {msg} ({sha})"
               if kind == "feat":
                   features.append(entry)
