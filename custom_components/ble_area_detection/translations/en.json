@@ -69,5 +69,25 @@
         "zone": {"name": "Zone", "description": "Name of the zone to clear."}
       }
     }
+  },
+  "exceptions": {
+    "integration_not_loaded": {
+      "message": "BLE Area Detection is not loaded."
+    },
+    "zone_required": {
+      "message": "A zone name is required."
+    },
+    "device_or_person_required": {
+      "message": "A tracked device key or person with an assigned BLE tracker is required."
+    },
+    "device_person_or_zone_required": {
+      "message": "Provide a device, person, or zone to stop walk calibration."
+    },
+    "no_active_walk_session": {
+      "message": "No active walk calibration session was found."
+    },
+    "unknown_zone": {
+      "message": "Zone {zone} has no calibration data."
+    }
   }
 }

@@ -14,6 +14,7 @@ from homeassistant.components.frontend import async_remove_panel
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
 from .ble_scanner import BleScannerEngine
@@ -880,33 +881,68 @@ def _register_services(hass: HomeAssistant) -> None:
         rt = get_runtime(hass)
         mgr: WalkSessionManager | None = rt.get("walk_sessions") if rt is not None else None
         if not mgr:
-            raise ValueError("BLE Area Detection is not loaded")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="integration_not_loaded",
+            )
         zone = str(call.data.get("zone") or "").strip()
+        if not zone:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="zone_required",
+            )
         dev = _resolve_device(call)
-        if not zone or not dev:
-            raise ValueError("zone and device (or person with tracker) are required")
+        if not dev:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="device_or_person_required",
+            )
         mgr.start(zone, dev, floor=call.data.get("floor"), append=bool(call.data.get("append", True)))
 
     async def _stop(call):
         rt = get_runtime(hass)
         mgr: WalkSessionManager | None = rt.get("walk_sessions") if rt is not None else None
         if not mgr:
-            raise ValueError("BLE Area Detection is not loaded")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="integration_not_loaded",
+            )
         dev = _resolve_device(call)
         zone = str(call.data.get("zone") or "").strip()
-        devs = [dev] if dev else (mgr.active_for_zone(zone) if zone else [])
+        if not dev and not zone:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="device_person_or_zone_required",
+            )
+        devs = [dev] if dev else mgr.active_for_zone(zone)
+        if not devs:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="no_active_walk_session",
+            )
         for d in devs:
             await _stop_walk_and_save(hass, d)
 
     async def _clear(call):
         if get_runtime(hass) is None:
-            raise ValueError("BLE Area Detection is not loaded")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="integration_not_loaded",
+            )
         zone = str(call.data.get("zone") or "").strip()
         if not zone:
-            return
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="zone_required",
+            )
         data = copy.deepcopy(get_data(hass))
-        if data["zones"].pop(zone, None) is not None:
-            await save_data(hass, data)
+        if data["zones"].pop(zone, None) is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_zone",
+                translation_placeholders={"zone": zone},
+            )
+        await save_data(hass, data)
 
     for name, fn in (
         ("zone_calibration_start", _start),
