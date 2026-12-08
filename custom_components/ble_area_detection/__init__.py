@@ -1050,3 +1050,15 @@ async def async_unload_entry(hass: HomeAssistant, entry: BleAreaConfigEntry) -> 
     if DOMAIN in hass.data.get("frontend_panels", {}):
         async_remove_panel(hass, DOMAIN)
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: BleAreaConfigEntry, device_entry: Any
+) -> bool:
+    """Allow removing a device from the UI once it is no longer tracked."""
+    rt = getattr(entry, "runtime_data", None) or get_runtime(hass)
+    tracked = (rt.data or {}).get("tracked_devices", {}) if rt is not None else {}
+    for dom, ident in getattr(device_entry, "identifiers", ()) or ():
+        if dom == DOMAIN and ident in tracked:
+            return False
+    return True
