@@ -18,6 +18,7 @@ for mod_name in (
     "homeassistant.config_entries",
     "homeassistant.core",
     "homeassistant.const",
+    "homeassistant.exceptions",
     "homeassistant.util",
     "homeassistant.helpers",
     "homeassistant.helpers.config_validation",
@@ -33,6 +34,7 @@ for mod_name in (
     "homeassistant.components.frontend",
     "homeassistant.components.panel_custom",
     "homeassistant.components.sensor",
+    "homeassistant.components.diagnostics",
 ):
     sys.modules.setdefault(mod_name, types.ModuleType(mod_name))
 
@@ -57,6 +59,33 @@ sys.modules["homeassistant.helpers.storage"].Store = object
 sys.modules["homeassistant.helpers.entity"].DeviceInfo = dict
 sys.modules["homeassistant.components.sensor"].SensorEntity = object
 sys.modules["homeassistant.helpers.issue_registry"].IssueSeverity = types.SimpleNamespace(WARNING="warning", ERROR="error")
+
+
+def _stub_redact_data(data, to_redact):
+    if isinstance(data, dict):
+        return {k: ("**REDACTED**" if k in to_redact else _stub_redact_data(v, to_redact)) for k, v in data.items()}
+    if isinstance(data, list):
+        return [_stub_redact_data(v, to_redact) for v in data]
+    return data
+
+
+sys.modules["homeassistant.components.diagnostics"].async_redact_data = _stub_redact_data
+
+
+class _StubHAError(Exception):
+    def __init__(self, *args, translation_domain=None, translation_key=None, translation_placeholders=None, **kwargs):
+        super().__init__(translation_key or (args[0] if args else ""))
+        self.translation_domain = translation_domain
+        self.translation_key = translation_key
+        self.translation_placeholders = translation_placeholders or {}
+
+
+class _StubServiceValidationError(_StubHAError):
+    pass
+
+
+sys.modules["homeassistant.exceptions"].HomeAssistantError = _StubHAError
+sys.modules["homeassistant.exceptions"].ServiceValidationError = _StubServiceValidationError
 
 from ble_area_detection import fingerprinting as fp  # noqa: E402
 from ble_area_detection.ble_scanner import BleScannerEngine  # noqa: E402
@@ -635,3 +664,145 @@ def test_async_setup_services_and_entity_classes():
     pt = PersonTracker(hass)
     pt.tick(time.time())
     assert pent.native_value == "Bureau"
+
+
+def test_diagnostics_redacts_sensitive_fields():
+    import asyncio
+    from ble_area_detection.diagnostics import async_get_config_entry_diagnostics
+    from ble_area_detection.models import BleAreaRuntimeData
+
+    class _FakeScannerEngine:
+        @staticmethod
+        def scanner_health_list():
+            return [{"source": "AA:BB:CC:DD:EE:FF", "name": "Living Proxy", "online": True}]
+
+    rt = BleAreaRuntimeData(
+        data={
+            "zones": {"Bureau": {"floor": "1st", "samples": [{"rssi": {"AA:BB:CC:DD:EE:FF": -60}}]}},
+            "tracked_devices": {"irk_secret123": {"key": "irk_secret123", "name": "Phone", "kind": "phone"}},
+            "device_aliases": {"irk_secret123": "Phone"},
+            "device_offsets": {"irk_secret123": -3.0},
+            "persons": {"person.matteo": {}},
+        },
+        live={"irk_secret123": {"zone": "Bureau", "conf": 0.95}},
+        scanner_engine=_FakeScannerEngine(),
+        fp_tracker=SimpleNamespace(zones={"Bureau": []}),
+        walk_sessions=SimpleNamespace(status=lambda: {"active": []}),
+    )
+    entry = SimpleNamespace(options={"stale_timeout": 45.0}, runtime_data=rt)
+    rt.config_entry = entry
+    hass = SimpleNamespace(
+        config_entries=SimpleNamespace(async_entries=lambda dom: [entry] if dom == "ble_area_detection" else []),
+    )
+
+    diag = asyncio.run(async_get_config_entry_diagnostics(hass, entry))
+    assert diag["loaded"] is True
+    assert diag["model"]["trained"] is True
+    assert diag["zones"]["Bureau"]["sample_count"] == 1
+    assert diag["scanners"][0]["source"] == "**REDACTED**"
+    assert diag["scanners"][0]["name"] == "Living Proxy"
+    assert diag["tracked_devices"][0]["key"] == "**REDACTED**"
+    assert diag["tracked_devices"][0]["live_zone"] == "Bureau"
+
+
+def test_service_action_exceptions():
+    import asyncio
+    import ble_area_detection as init_mod
+    from ble_area_detection.models import BleAreaRuntimeData
+
+    registered = {}
+
+    class _Services:
+        @staticmethod
+        def has_service(domain, name):
+            return (domain, name) in registered
+
+        @staticmethod
+        def async_register(domain, name, fn):
+            registered[(domain, name)] = fn
+
+    # 1. Unloaded integration raises HomeAssistantError with translation_key
+    hass_unloaded = SimpleNamespace(
+        services=_Services(),
+        config_entries=SimpleNamespace(async_entries=lambda dom: []),
+    )
+    asyncio.run(init_mod.async_setup(hass_unloaded, {}))
+    start_fn = registered[("ble_area_detection", "zone_calibration_start")]
+    stop_fn = registered[("ble_area_detection", "zone_calibration_stop")]
+    clear_fn = registered[("ble_area_detection", "zone_calibration_clear")]
+
+    for fn, payload in (
+        (start_fn, {"zone": "Kitchen", "device": "irk_1"}),
+        (stop_fn, {"zone": "Kitchen"}),
+        (clear_fn, {"zone": "Kitchen"}),
+    ):
+        try:
+            asyncio.run(fn(SimpleNamespace(data=payload)))
+            assert False, "Expected HomeAssistantError"
+        except _StubHAError as exc:
+            assert exc.translation_key == "integration_not_loaded"
+
+    # 2. Loaded integration raises ServiceValidationError on invalid inputs
+    rt = BleAreaRuntimeData(
+        data={"zones": {"Bureau": {"samples": []}}, "persons": {}},
+        walk_sessions=SimpleNamespace(active_for_zone=lambda z: []),
+    )
+    entry = SimpleNamespace(runtime_data=rt)
+    registered.clear()
+    hass_loaded = SimpleNamespace(
+        services=_Services(),
+        config_entries=SimpleNamespace(async_entries=lambda dom: [entry] if dom == "ble_area_detection" else []),
+    )
+    asyncio.run(init_mod.async_setup(hass_loaded, {}))
+    start_fn = registered[("ble_area_detection", "zone_calibration_start")]
+    stop_fn = registered[("ble_area_detection", "zone_calibration_stop")]
+    clear_fn = registered[("ble_area_detection", "zone_calibration_clear")]
+
+    try:
+        asyncio.run(start_fn(SimpleNamespace(data={"zone": ""})))
+        assert False
+    except _StubServiceValidationError as exc:
+        assert exc.translation_key == "zone_required"
+
+    try:
+        asyncio.run(start_fn(SimpleNamespace(data={"zone": "Kitchen"})))
+        assert False
+    except _StubServiceValidationError as exc:
+        assert exc.translation_key == "device_or_person_required"
+
+    try:
+        asyncio.run(stop_fn(SimpleNamespace(data={})))
+        assert False
+    except _StubServiceValidationError as exc:
+        assert exc.translation_key == "device_person_or_zone_required"
+
+    try:
+        asyncio.run(stop_fn(SimpleNamespace(data={"zone": "Kitchen"})))
+        assert False
+    except _StubServiceValidationError as exc:
+        assert exc.translation_key == "no_active_walk_session"
+
+    try:
+        asyncio.run(clear_fn(SimpleNamespace(data={"zone": "NonExistent"})))
+        assert False
+    except _StubServiceValidationError as exc:
+        assert exc.translation_key == "unknown_zone"
+        assert exc.translation_placeholders == {"zone": "NonExistent"}
+
+
+def test_stale_device_removal():
+    import asyncio
+    import ble_area_detection as init_mod
+    from ble_area_detection.models import BleAreaRuntimeData
+
+    rt = BleAreaRuntimeData(data={"tracked_devices": {"irk_active": {"key": "irk_active"}}})
+    entry = SimpleNamespace(runtime_data=rt)
+    hass = SimpleNamespace(
+        config_entries=SimpleNamespace(async_entries=lambda dom: [entry] if dom == "ble_area_detection" else [])
+    )
+
+    active_dev = SimpleNamespace(identifiers={("ble_area_detection", "irk_active")})
+    stale_dev = SimpleNamespace(identifiers={("ble_area_detection", "irk_old")})
+
+    assert asyncio.run(init_mod.async_remove_config_entry_device(hass, entry, active_dev)) is False
+    assert asyncio.run(init_mod.async_remove_config_entry_device(hass, entry, stale_dev)) is True
