@@ -690,8 +690,10 @@ class BleAreaAPI(HomeAssistantView):
             data["ble_config"] = cur
             await save_data(hass, data)
             entry = bucket.get("config_entry")
-            if entry is not None and getattr(entry, "options", None):
-                hass.config_entries.async_update_entry(entry, options={**entry.options, **cur})
+            if entry is not None:
+                hass.config_entries.async_update_entry(
+                    entry, options={**dict(entry.options or {}), **cur}
+                )
             return web.json_response(_state_payload(hass))
 
         return web.Response(status=400, text=f"Unknown action: {action}")
