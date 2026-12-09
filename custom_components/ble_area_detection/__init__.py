@@ -78,6 +78,8 @@ def _effective_ble_config(hass) -> dict:
     merged = dict(DEFAULT_BLE_CONFIG)
     merged.update({k: v for k, v in data_cfg.items() if v is not None})
     for key in (
+        OPTION_POLL_INTERVAL,
+        OPTION_WALK_POLL_INTERVAL,
         OPTION_STALE_TIMEOUT,
         OPTION_SMOOTHING_WINDOW,
         OPTION_AGGREGATION_MODE,
