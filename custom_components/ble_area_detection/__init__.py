@@ -337,13 +337,14 @@ def _state_payload(hass) -> dict:
 
 
 class BleAreaFrontendView(HomeAssistantView):
-    url = f"/{DOMAIN}/{{file_name}}"
+    url = f"/{DOMAIN}/{{file_name:.+}}"
     name = f"frontend:{DOMAIN}"
     requires_auth = False
 
     async def get(self, request, file_name):
+        root = FRONTEND_DIR.resolve()
         target = (FRONTEND_DIR / file_name).resolve()
-        if target.parent != FRONTEND_DIR.resolve() or not target.is_file():
+        if not target.is_relative_to(root) or not target.is_file():
             return web.Response(status=404)
         return web.FileResponse(target)
 

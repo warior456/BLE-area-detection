@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>BLE Area Detection</title>
+  <script src="/ble_area_detection/translations.js"></script>
   <style>
     :root {
       --bg: #0f172a; --card: #1e293b; --border: #334155;
@@ -51,72 +52,72 @@
 </head>
 <body>
   <div class="wrap">
-    <div id="legacyWarn" class="warn-box" style="display:none;">
+    <div id="legacyWarn" class="warn-box" style="display:none;" data-i18n-html="legacy_warn_html">
       <strong>Re-calibration needed:</strong> BLE Area Detection now uses Home Assistant's native Bluetooth scanners directly. Your room names were preserved—please re-walk each room below.
     </div>
 
     <div class="card">
-      <h2>Walk-Based Area Calibration</h2>
+      <h2 data-i18n="walk_heading">Walk-Based Area Calibration</h2>
       <div class="grid">
         <div>
-          <label class="lbl">Area / Zone</label>
-          <select id="zoneSel"><option value="__custom__">Custom name…</option></select>
-          <input type="text" id="zoneInput" placeholder="e.g. Kitchen" style="margin-top:6px;">
+          <label class="lbl" data-i18n="area_zone_lbl">Area / Zone</label>
+          <select id="zoneSel"><option value="__custom__" data-i18n="custom_name_opt">Custom name…</option></select>
+          <input type="text" id="zoneInput" placeholder="e.g. Kitchen" data-i18n-placeholder="zone_placeholder" style="margin-top:6px;">
         </div>
         <div>
-          <label class="lbl">Floor</label>
-          <select id="floorSel"><option value="Default">Default</option><option value="__custom__">Custom floor…</option></select>
-          <input type="text" id="floorInput" placeholder="Floor name" style="margin-top:6px; display:none;">
+          <label class="lbl" data-i18n="floor_lbl">Floor</label>
+          <select id="floorSel"><option value="Default" data-i18n="default_floor_opt">Default</option><option value="__custom__" data-i18n="custom_floor_opt">Custom floor…</option></select>
+          <input type="text" id="floorInput" placeholder="Floor name" data-i18n-placeholder="floor_placeholder" style="margin-top:6px; display:none;">
         </div>
         <div>
-          <label class="lbl">Tracked Device</label>
+          <label class="lbl" data-i18n="tracked_device_lbl">Tracked Device</label>
           <div class="row" style="flex-wrap:nowrap;">
-            <select id="devSel" style="flex:1; min-width:0;"><option value="">-- Select device --</option></select>
-            <button type="button" id="renameBtn" class="btn">Rename</button>
+            <select id="devSel" style="flex:1; min-width:0;"><option value="" data-i18n="select_device_opt">-- Select device --</option></select>
+            <button type="button" id="renameBtn" class="btn" data-i18n="rename_btn">Rename</button>
           </div>
           <div id="renameRow" class="row" style="display:none; margin-top:6px;">
-            <input type="text" id="renameInput" placeholder="Friendly name" style="flex:1; min-width:0;">
-            <button type="button" id="renameSave" class="btn btn-primary btn-sm">Save</button>
-            <button type="button" id="renameCancel" class="btn btn-sm">Cancel</button>
+            <input type="text" id="renameInput" placeholder="Friendly name" data-i18n-placeholder="friendly_name_placeholder" style="flex:1; min-width:0;">
+            <button type="button" id="renameSave" class="btn btn-primary btn-sm" data-i18n="save_btn">Save</button>
+            <button type="button" id="renameCancel" class="btn btn-sm" data-i18n="cancel_btn">Cancel</button>
           </div>
         </div>
       </div>
       <div class="row" style="margin-top:12px;">
         <label class="row" style="gap:6px; font-size:13px; cursor:pointer;">
-          <input type="checkbox" id="appendChk" checked> Append to existing samples
+          <input type="checkbox" id="appendChk" checked> <span data-i18n="append_samples_chk">Append to existing samples</span>
         </label>
-        <button type="button" id="startBtn" class="btn btn-primary">Start Walk</button>
-        <button type="button" id="stopBtn" class="btn" disabled>Stop &amp; Save Walk</button>
+        <button type="button" id="startBtn" class="btn btn-primary" data-i18n="start_walk_btn">Start Walk</button>
+        <button type="button" id="stopBtn" class="btn" disabled data-i18n="stop_save_walk_btn">Stop &amp; Save Walk</button>
       </div>
       <div id="walkConfirmBar" class="confirm-bar">
         <div style="flex:1; min-width:240px;">
           <div id="walkConfirmText" style="margin-bottom:8px;"></div>
           <div class="grid">
             <div>
-              <label class="lbl">Save to Area / Zone</label>
+              <label class="lbl" data-i18n="save_to_area_lbl">Save to Area / Zone</label>
               <select id="confirmZoneSel"></select>
-              <input type="text" id="confirmZoneInput" placeholder="Custom area name" style="margin-top:6px; display:none;">
+              <input type="text" id="confirmZoneInput" placeholder="Custom area name" data-i18n-placeholder="custom_area_placeholder" style="margin-top:6px; display:none;">
             </div>
             <div>
-              <label class="lbl">Floor</label>
+              <label class="lbl" data-i18n="floor_lbl">Floor</label>
               <select id="confirmFloorSel"></select>
-              <input type="text" id="confirmFloorInput" placeholder="Floor name" style="margin-top:6px; display:none;">
+              <input type="text" id="confirmFloorInput" placeholder="Floor name" data-i18n-placeholder="floor_placeholder" style="margin-top:6px; display:none;">
             </div>
           </div>
         </div>
         <div class="row">
-          <button type="button" id="walkConfirmGo" class="btn btn-primary btn-sm">Confirm &amp; Save</button>
-          <button type="button" id="walkConfirmCancel" class="btn btn-sm">Discard</button>
+          <button type="button" id="walkConfirmGo" class="btn btn-primary btn-sm" data-i18n="confirm_save_btn">Confirm &amp; Save</button>
+          <button type="button" id="walkConfirmCancel" class="btn btn-sm" data-i18n="discard_btn">Discard</button>
         </div>
       </div>
-      <div id="walkStatus" class="hint" style="margin-top:10px;">Ready to record a walk.</div>
+      <div id="walkStatus" class="hint" style="margin-top:10px;" data-i18n="walk_ready">Ready to record a walk.</div>
     </div>
 
     <div class="card">
-      <h2>Calibrated Areas &amp; Live Match</h2>
+      <h2 data-i18n="calibrated_heading">Calibrated Areas &amp; Live Match</h2>
       <div id="trainProgressWrap" style="display:none; margin-bottom:10px; padding:8px 10px; border:1px solid var(--border); border-radius:8px; background:rgba(3,169,244,.06);">
         <div class="row" style="justify-content:space-between; margin-bottom:5px;">
-          <span id="trainProgressText" class="hint" style="color:var(--text);">Training room model…</span>
+          <span id="trainProgressText" class="hint" style="color:var(--text);" data-i18n="training_model">Training room model…</span>
           <span id="trainProgressPct" class="hint">0%</span>
         </div>
         <div style="height:6px; border-radius:999px; background:var(--border); overflow:hidden;">
@@ -124,21 +125,21 @@
         </div>
       </div>
       <div id="liveMatch" class="row" style="margin-bottom:10px;"></div>
-      <div id="zonesList" class="hint">No areas calibrated yet.</div>
+      <div id="zonesList" class="hint" data-i18n="no_areas_calibrated">No areas calibrated yet.</div>
     </div>
 
     <div class="card">
       <div class="row" style="justify-content:space-between; margin-bottom:6px;">
-        <h2 style="margin:0;">Spot Device Normalization</h2>
+        <h2 style="margin:0;" data-i18n="spot_heading">Spot Device Normalization</h2>
         <div class="row" style="gap:6px;">
-          <label class="hint" for="spotSamplesInp">Samples:</label>
+          <label class="hint" for="spotSamplesInp" data-i18n="samples_lbl">Samples:</label>
           <input type="number" id="spotSamplesInp" value="10" min="3" max="50" style="width:70px;">
         </div>
       </div>
-      <div class="hint" style="margin-bottom:10px;">Place two devices in the exact same spot to align TX-power differences (e.g. a watch to your calibrated phone). Captures multiple samples at the spot and takes the median per scanner.</div>
+      <div class="hint" style="margin-bottom:10px;" data-i18n="spot_desc">Place two devices in the exact same spot to align TX-power differences (e.g. a watch to your calibrated phone). Captures multiple samples at the spot and takes the median per scanner.</div>
       <div id="spotCaptureBar" class="confirm-bar" style="margin-top:0; margin-bottom:10px;">
-        <span id="spotCaptureText" style="flex:1;">Capturing spot samples…</span>
-        <button type="button" id="cancelSpotBtn" class="btn btn-sm">Cancel</button>
+        <span id="spotCaptureText" style="flex:1;" data-i18n="capturing_spot">Capturing spot samples…</span>
+        <button type="button" id="cancelSpotBtn" class="btn btn-sm" data-i18n="cancel_btn">Cancel</button>
       </div>
       <div class="grid">
         <div>
@@ -162,82 +163,82 @@
 
     <div class="card">
       <div class="row" style="justify-content:space-between; margin-bottom:10px;">
-        <h2 style="margin:0;">Persons</h2>
-        <button type="button" id="savePersonsBtn" class="btn btn-primary btn-sm" disabled>Save Persons</button>
+        <h2 style="margin:0;" data-i18n="persons_heading">Persons</h2>
+        <button type="button" id="savePersonsBtn" class="btn btn-primary btn-sm" disabled data-i18n="save_persons_btn">Save Persons</button>
       </div>
-      <div id="personsList" class="hint">Loading…</div>
+      <div id="personsList" class="hint" data-i18n="loading">Loading…</div>
     </div>
 
     <div class="card">
-      <h2>Tracked Devices &amp; Scanners</h2>
+      <h2 data-i18n="devices_scanners_heading">Tracked Devices &amp; Scanners</h2>
 
-      <h3>Private BLE Devices (IRK)</h3>
-      <div id="privateBleList" class="hint">Loading…</div>
+      <h3 data-i18n="private_ble_heading">Private BLE Devices (IRK)</h3>
+      <div id="privateBleList" class="hint" data-i18n="loading">Loading…</div>
 
-      <h3>Tracked Devices</h3>
-      <div id="trackedList" class="hint">No devices tracked yet.</div>
+      <h3 data-i18n="tracked_devices_heading">Tracked Devices</h3>
+      <div id="trackedList" class="hint" data-i18n="no_devices_tracked">No devices tracked yet.</div>
 
-      <h3>Nearby BLE / iBeacons</h3>
+      <h3 data-i18n="nearby_heading">Nearby BLE / iBeacons</h3>
       <div class="row" style="margin-bottom:8px;">
-        <input type="text" id="nearbySearch" placeholder="Filter by name, MAC, or iBeacon…" style="flex:1; min-width:180px;">
-        <select id="nearbyScannerSel" title="Filter nearby devices by scanner" style="min-width:160px; max-width:240px;">
-          <option value="">All scanners</option>
+        <input type="text" id="nearbySearch" placeholder="Filter by name, MAC, or iBeacon…" data-i18n-placeholder="nearby_search_placeholder" style="flex:1; min-width:180px;">
+        <select id="nearbyScannerSel" title="Filter nearby devices by scanner" data-i18n-title="nearby_scanner_title" style="min-width:160px; max-width:240px;">
+          <option value="" data-i18n="all_scanners_opt">All scanners</option>
         </select>
         <label class="row" style="gap:4px; font-size:12px; cursor:pointer;">
-          <input type="checkbox" id="ibeaconOnlyChk"> iBeacons only
+          <input type="checkbox" id="ibeaconOnlyChk"> <span data-i18n="ibeacons_only_chk">iBeacons only</span>
         </label>
-        <label class="hint" for="rssiFilterInp">Min RSSI:</label>
+        <label class="hint" for="rssiFilterInp" data-i18n="min_rssi_lbl">Min RSSI:</label>
         <input type="number" id="rssiFilterInp" value="-90" min="-105" max="-40" style="width:80px;">
-        <button type="button" id="applyFilterBtn" class="btn btn-sm">Apply</button>
+        <button type="button" id="applyFilterBtn" class="btn btn-sm" data-i18n="apply_btn">Apply</button>
       </div>
-      <div id="nearbyList" class="hint">Scanning…</div>
+      <div id="nearbyList" class="hint" data-i18n="scanning">Scanning…</div>
 
       <details style="margin-top:12px;">
-        <summary class="hint" style="cursor:pointer; user-select:none;">Add device manually (iBeacon UUID or static MAC)…</summary>
+        <summary class="hint" style="cursor:pointer; user-select:none;" data-i18n="add_manual_summary">Add device manually (iBeacon UUID or static MAC)…</summary>
         <div class="grid" style="margin-top:10px;">
           <div>
-            <label class="lbl">iBeacon (UUID / Major / Minor)</label>
-            <input type="text" id="manUuid" placeholder="UUID (e.g. e2c56db5-dffb-48d2-b060-d0f5a71096e0)">
+            <label class="lbl" data-i18n="ibeacon_lbl">iBeacon (UUID / Major / Minor)</label>
+            <input type="text" id="manUuid" placeholder="UUID (e.g. e2c56db5-dffb-48d2-b060-d0f5a71096e0)" data-i18n-placeholder="uuid_placeholder">
             <div class="row" style="margin-top:6px;">
-              <input type="number" id="manMajor" placeholder="Major" min="0" max="65535" style="width:90px;">
-              <input type="number" id="manMinor" placeholder="Minor" min="0" max="65535" style="width:90px;">
-              <input type="text" id="manIbeaconName" placeholder="Name" style="flex:1; min-width:100px;">
-              <button type="button" id="addIbeaconBtn" class="btn btn-primary btn-sm">Add iBeacon</button>
+              <input type="number" id="manMajor" placeholder="Major" data-i18n-placeholder="major_placeholder" min="0" max="65535" style="width:90px;">
+              <input type="number" id="manMinor" placeholder="Minor" data-i18n-placeholder="minor_placeholder" min="0" max="65535" style="width:90px;">
+              <input type="text" id="manIbeaconName" placeholder="Name" data-i18n-placeholder="name_placeholder" style="flex:1; min-width:100px;">
+              <button type="button" id="addIbeaconBtn" class="btn btn-primary btn-sm" data-i18n="add_ibeacon_btn">Add iBeacon</button>
             </div>
           </div>
           <div>
-            <label class="lbl">Static BLE MAC</label>
-            <input type="text" id="manMac" placeholder="AA:BB:CC:DD:EE:FF">
+            <label class="lbl" data-i18n="static_mac_lbl">Static BLE MAC</label>
+            <input type="text" id="manMac" placeholder="AA:BB:CC:DD:EE:FF" data-i18n-placeholder="mac_placeholder">
             <div class="row" style="margin-top:6px;">
-              <input type="text" id="manMacName" placeholder="Name" style="flex:1; min-width:100px;">
-              <button type="button" id="addMacBtn" class="btn btn-primary btn-sm">Add MAC</button>
+              <input type="text" id="manMacName" placeholder="Name" data-i18n-placeholder="name_placeholder" style="flex:1; min-width:100px;">
+              <button type="button" id="addMacBtn" class="btn btn-primary btn-sm" data-i18n="add_mac_btn">Add MAC</button>
             </div>
           </div>
         </div>
       </details>
 
-      <h3>Bluetooth Scanners &amp; Proxies</h3>
-      <div id="scannersList" class="hint">Loading…</div>
+      <h3 data-i18n="scanners_heading">Bluetooth Scanners &amp; Proxies</h3>
+      <div id="scannersList" class="hint" data-i18n="loading">Loading…</div>
     </div>
 
     <div class="card">
       <details>
-        <summary class="hint" style="cursor:pointer; user-select:none; font-weight:600;">Show advanced polling settings</summary>
+        <summary class="hint" style="cursor:pointer; user-select:none; font-weight:600;" data-i18n="advanced_polling_summary">Show advanced polling settings</summary>
         <div style="margin-top:10px;">
           <div class="row" style="justify-content:space-between; margin-bottom:6px;">
-            <div class="hint">Signal &amp; threshold settings are in <b>Settings → Devices &amp; Services → BLE Area Detection → Configure</b>.</div>
-            <button type="button" id="saveBleCfgBtn" class="btn btn-primary btn-sm">Save Polling</button>
+            <div class="hint" data-i18n-html="options_hint_html">Signal &amp; threshold settings are in <b>Settings → Devices &amp; Services → BLE Area Detection → Configure</b>.</div>
+            <button type="button" id="saveBleCfgBtn" class="btn btn-primary btn-sm" data-i18n="save_polling_btn">Save Polling</button>
           </div>
           <div class="grid">
             <div>
-              <label class="lbl">Normal Poll (s)</label>
+              <label class="lbl" data-i18n="normal_poll_lbl">Normal Poll (s)</label>
               <input type="number" id="cfgPoll" value="1" step="0.25" min="0.25" max="10">
-              <div class="hint" style="margin-top:3px;">Default <code>1.0s</code>. Lower (<code>0.5s</code>) for faster transitions; raise (<code>2–3s</code>) to reduce CPU.</div>
+              <div class="hint" style="margin-top:3px;" data-i18n-html="normal_poll_hint_html">Default <code>1.0s</code>. Lower (<code>0.5s</code>) for faster transitions; raise (<code>2–3s</code>) to reduce CPU.</div>
             </div>
             <div>
-              <label class="lbl">Walk Learning Poll (s)</label>
+              <label class="lbl" data-i18n="walk_poll_lbl">Walk Learning Poll (s)</label>
               <input type="number" id="cfgWalkPoll" value="0.25" step="0.05" min="0.1" max="2">
-              <div class="hint" style="margin-top:3px;">Default <code>0.25s</code>. Keep fast during walks so every corner of a room is sampled.</div>
+              <div class="hint" style="margin-top:3px;" data-i18n-html="walk_poll_hint_html">Default <code>0.25s</code>. Keep fast during walks so every corner of a room is sampled.</div>
             </div>
           </div>
         </div>
@@ -272,6 +273,9 @@
       if (e.data && e.data.type === "ble-area-auth" && e.data.token) {
         const isNew = e.data.token !== authToken;
         authToken = e.data.token;
+        if (event.data.language && window.BLE_TRANSLATIONS) {
+          window.BLE_TRANSLATIONS.setLanguage(event.data.language);
+        }
         if (isNew) { deadToken = null; authFails = 0; }
         settleToken();
         if (isNew || !data) loadState();

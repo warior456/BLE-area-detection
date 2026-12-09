@@ -3,6 +3,7 @@ class BleAreaPanel extends HTMLElement {
     super();
     this._iframe = null;
     this._lastToken = null;
+    this._lastLang = null;
     this._onMessage = this._onMessage.bind(this);
     window.addEventListener("message", this._onMessage);
   }
@@ -55,10 +56,12 @@ class BleAreaPanel extends HTMLElement {
     if (!this._iframe || !this._iframe.contentWindow) return;
     const auth = this._hass && this._hass.auth;
     const token = (auth && auth.data && auth.data.access_token) || (auth && auth.accessToken) || null;
+    const language = (this._hass && (this._hass.language || (this._hass.locale && this._hass.locale.language))) || navigator.language || "en";
     if (!token) return;
-    if (!force && token === this._lastToken) return;
+    if (!force && token === this._lastToken && language === this._lastLang) return;
     this._lastToken = token;
-    this._iframe.contentWindow.postMessage({ type: "ble-area-auth", token }, window.location.origin);
+    this._lastLang = language;
+    this._iframe.contentWindow.postMessage({ type: "ble-area-auth", token, language }, window.location.origin);
   }
 }
 
