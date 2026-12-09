@@ -29,12 +29,37 @@ NEARBY_TTL_S = 30.0
 MAX_NEARBY_DEVICES = 150
 
 
-def _aggregate(values: list[int | float], mode: str) -> float:
-    if len(values) == 1:
-        return float(values[0])
+def _weighted_median(
+    samples: list[tuple[float, int | float]], now_mono: float, window_s: float
+) -> float:
+    """Compute time-decayed weighted median RSSI over timestamped (ts, rssi) samples."""
+    half_life = max(0.25, window_s * 0.35)
+    weighted = sorted(
+        (float(rssi), 2.0 ** (-max(0.0, now_mono - ts) / half_life))
+        for ts, rssi in samples
+    )
+    half_total = sum(w for _, w in weighted) * 0.5
+    cum = 0.0
+    for rssi, w in weighted:
+        cum += w
+        if cum >= half_total:
+            return rssi
+    return weighted[-1][0]
+
+
+def _aggregate(
+    samples: list[tuple[float, int | float]],
+    mode: str,
+    now_mono: float,
+    window_s: float,
+) -> float:
+    if len(samples) == 1:
+        return float(samples[0][1])
     if mode == "mean":
-        return float(statistics.fmean(values))
-    return float(statistics.median(values))
+        return float(statistics.fmean(r for _, r in samples))
+    if mode == "median":
+        return float(statistics.median(r for _, r in samples))
+    return _weighted_median(samples, now_mono, window_s)
 
 
 def _is_remote_scanner(scanner: Any) -> bool:
@@ -432,10 +457,10 @@ class BleScannerEngine:
                 continue
             if buf[-1][0] < stale_after:
                 continue
-            recent = [r for ts, r in buf if ts >= win_after]
+            recent = [(ts, r) for ts, r in buf if ts >= win_after]
             if not recent:
-                recent = [buf[-1][1]]
-            result[src] = round(_aggregate(recent, aggregation_mode), 2)
+                recent = [buf[-1]]
+            result[src] = round(_aggregate(recent, aggregation_mode, now_mono, window_s), 2)
         return result
 
     def online_scanners(self) -> set[str]:

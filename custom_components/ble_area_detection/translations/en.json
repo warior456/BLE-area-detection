@@ -20,7 +20,7 @@
           "show_sidebar_panel": "Show sidebar panel",
           "stale_timeout": "Device stale timeout (seconds)",
           "smoothing_window": "RSSI smoothing window (seconds)",
-          "aggregation_mode": "Packet aggregation mode (median or mean)",
+          "aggregation_mode": "Packet aggregation mode",
           "rssi_filter": "Nearby discovery RSSI filter (dBm)",
           "unknown_threshold": "Unknown-area distance threshold"
         },
@@ -28,7 +28,7 @@
           "show_sidebar_panel": "Display the BLE Areas calibration panel in the Home Assistant sidebar.",
           "stale_timeout": "How long a scanner reading stays valid before expiring without new packets (polling intervals can be tuned in the BLE Areas panel).",
           "smoothing_window": "Rolling time window used to smooth live RSSI readings before matching.",
-          "aggregation_mode": "Use median to ignore RSSI spikes, or mean for slow-advertising beacons.",
+          "aggregation_mode": "Use weighted_median (recommended) for fast movement with spike immunity, median for unweighted smoothing, or mean for slow-advertising beacons.",
           "rssi_filter": "Minimum signal strength required for untracked devices to appear in Nearby discovery.",
           "unknown_threshold": "Maximum standardized distance to calibrated rooms before reporting unknown."
         }

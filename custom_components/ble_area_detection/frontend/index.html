@@ -245,10 +245,11 @@
         <div>
           <label class="lbl">Packet Aggregation</label>
           <select id="cfgAgg">
-            <option value="median">Median (recommended)</option>
+            <option value="weighted_median">Weighted Median (recommended)</option>
+            <option value="median">Median</option>
             <option value="mean">Mean</option>
           </select>
-          <div class="hint" style="margin-top:3px;"><b>Median</b> ignores RSSI spikes; use <b>Mean</b> only for slow-advertising beacons.</div>
+          <div class="hint" style="margin-top:3px;"><b>Weighted Median</b> tracks fast movement while ignoring RSSI spikes; use <b>Mean</b> only for slow-advertising beacons.</div>
         </div>
         <div>
           <label class="lbl">Stale Timeout (s)</label>
@@ -573,7 +574,7 @@
         document.getElementById("cfgPoll").value = c.poll_interval ?? 1.0;
         document.getElementById("cfgWalkPoll").value = c.walk_poll_interval ?? 0.25;
         document.getElementById("cfgSmooth").value = c.smoothing_window ?? 3.0;
-        document.getElementById("cfgAgg").value = c.aggregation_mode ?? "median";
+        document.getElementById("cfgAgg").value = c.aggregation_mode ?? "weighted_median";
         document.getElementById("cfgStale").value = c.stale_timeout ?? 25.0;
         document.getElementById("cfgThresh").value = c.unknown_threshold ?? 2.2;
         const rssiInp = document.getElementById("rssiFilterInp");

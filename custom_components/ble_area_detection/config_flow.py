@@ -89,7 +89,7 @@ class BleAreaLearningOptionsFlow(config_entries.OptionsFlow):
                 vol.Required(
                     OPTION_AGGREGATION_MODE,
                     default=opts.get(OPTION_AGGREGATION_MODE, DEFAULT_AGGREGATION_MODE),
-                ): vol.In(["median", "mean"]),
+                ): vol.In(["weighted_median", "median", "mean"]),
                 vol.Required(
                     OPTION_RSSI_FILTER,
                     default=opts.get(OPTION_RSSI_FILTER, DEFAULT_RSSI_FILTER_DBM),

@@ -685,7 +685,7 @@ class BleAreaAPI(HomeAssistantView):
                     cur[k] = min(hi, max(lo, float(cfg_in[k])))
             if "rssi_filter" in cfg_in:
                 cur["rssi_filter"] = min(-40, max(-105, int(cfg_in["rssi_filter"])))
-            if cfg_in.get("aggregation_mode") in ("median", "mean"):
+            if cfg_in.get("aggregation_mode") in ("weighted_median", "median", "mean"):
                 cur["aggregation_mode"] = cfg_in["aggregation_mode"]
             data["ble_config"] = cur
             await save_data(hass, data)

@@ -234,6 +234,37 @@ def test_multi_scanner_polling_fresh_gating_and_local_adapter():
     assert len(health) == 3
 
 
+def test_weighted_median_recency_and_spike_rejection():
+    from collections import deque
+
+    engine = BleScannerEngine(hass=None, resolver=IdentityResolver())
+    key = "mac:AA:BB:CC:DD:EE:FF"
+
+    # 1) Single recent outlier spike (-80) should not skew stable -60 readings
+    engine._buffers[(key, "sc1")] = deque([
+        (98.5, -60),
+        (99.5, -60),
+        (100.2, -60),
+        (100.8, -80),
+    ])
+    res_spike = engine.get_device_rssi(key, window_s=3.0, now_mono=101.0)
+    assert res_spike["sc1"] == -60.0
+
+    # 2) Fast movement: 3 older -70 readings vs 2 newer -50 readings;
+    #    weighted_median flips to -50 while unweighted median lags at -70.
+    engine._buffers[(key, "sc1")] = deque([
+        (98.2, -70),
+        (98.4, -70),
+        (98.6, -70),
+        (100.5, -50),
+        (100.9, -50),
+    ])
+    res_weighted = engine.get_device_rssi(key, window_s=3.0, now_mono=101.0)
+    res_plain = engine.get_device_rssi(key, window_s=3.0, aggregation_mode="median", now_mono=101.0)
+    assert res_weighted["sc1"] == -50.0
+    assert res_plain["sc1"] == -70.0
+
+
 def test_private_ble_irk_resolution_cache_and_rpa_rotation():
     irk_hex = "00112233445566778899aabbccddeeff"
     irk = parse_irk(irk_hex)
