@@ -26,25 +26,11 @@
         },
         "data_description": {
           "show_sidebar_panel": "Display the BLE Areas calibration panel in the Home Assistant sidebar.",
-          "stale_timeout": "How long a scanner reading stays valid before expiring without new packets.",
+          "stale_timeout": "How long a scanner reading stays valid before expiring without new packets (polling intervals can be tuned under Advanced in the BLE Areas panel).",
           "smoothing_window": "Rolling time window used to smooth live RSSI readings before matching.",
           "aggregation_mode": "Use weighted_median (recommended) for fast movement with spike immunity, median for unweighted smoothing, or mean for slow-advertising beacons.",
           "rssi_filter": "Minimum signal strength required for untracked devices to appear in Nearby discovery.",
           "unknown_threshold": "Maximum standardized distance to calibrated rooms before reporting unknown."
-        },
-        "sections": {
-          "advanced_polling": {
-            "name": "Show advanced polling settings",
-            "description": "Defaults work well for most homes. Only tune these if room switching feels laggy or you want to reduce CPU usage.",
-            "data": {
-              "poll_interval": "Normal poll interval (seconds)",
-              "walk_poll_interval": "Walk learning poll interval (seconds)"
-            },
-            "data_description": {
-              "poll_interval": "Default 1.0s. Lower (0.5s) for faster transitions; raise (2-3s) to reduce CPU.",
-              "walk_poll_interval": "Default 0.25s. Keep fast during walks so every corner of a room is sampled."
-            }
-          }
         }
       }
     }

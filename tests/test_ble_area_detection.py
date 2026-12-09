@@ -622,28 +622,16 @@ def test_config_and_options_flow(monkeypatch):
     except _AbortFlow as exc:
         assert exc.reason == "single_instance_allowed"
 
-    # 5. Options flow puts polling intervals in advanced_polling section and flattens on save
+    # 5. Options flow excludes polling intervals and saves options
     entry = SimpleNamespace(options={"show_sidebar_panel": True})
     opt_flow = _TestOptionsFlow(config_entry=entry)
     opt_form = asyncio.run(opt_flow.async_step_init(None))
     assert opt_form["type"] == "form"
     assert "poll_interval" not in opt_form["data_schema"]
     assert "walk_poll_interval" not in opt_form["data_schema"]
-    assert "advanced_polling" in opt_form["data_schema"]
-    assert "poll_interval" in opt_form["data_schema"]["advanced_polling"]
-    assert "walk_poll_interval" in opt_form["data_schema"]["advanced_polling"]
-    opt_saved = asyncio.run(
-        opt_flow.async_step_init({
-            "show_sidebar_panel": False,
-            "stale_timeout": 30.0,
-            "advanced_polling": {"poll_interval": 0.5, "walk_poll_interval": 0.2},
-        })
-    )
+    opt_saved = asyncio.run(opt_flow.async_step_init({"show_sidebar_panel": False, "stale_timeout": 30.0}))
     assert opt_saved["type"] == "create_entry"
     assert opt_saved["data"]["show_sidebar_panel"] is False
-    assert opt_saved["data"]["poll_interval"] == 0.5
-    assert opt_saved["data"]["walk_poll_interval"] == 0.2
-    assert "advanced_polling" not in opt_saved["data"]
 
 
 def test_async_setup_services_and_entity_classes():
