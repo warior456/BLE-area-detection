@@ -10,6 +10,11 @@ import time
 from typing import Any, Callable
 import uuid as uuid_lib
 
+try:
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+except ImportError:  # pragma: no cover - optional in minimal test environments
+    Cipher = algorithms = modes = None
+
 _LOGGER = logging.getLogger(__name__)
 
 APPLE_COMPANY_ID = 0x004C
@@ -92,8 +97,8 @@ def is_rpa(mac: str | None) -> bool:
 
 
 def _default_aes_ecb_encrypt(key: bytes, block: bytes) -> bytes:
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-
+    if Cipher is None or algorithms is None or modes is None:
+        raise ImportError("cryptography is required for IRK RPA resolution")
     encryptor = Cipher(algorithms.AES(key), modes.ECB()).encryptor()
     return encryptor.update(block) + encryptor.finalize()
 

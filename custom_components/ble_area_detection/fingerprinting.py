@@ -353,6 +353,19 @@ class FingerprintTracker:
     def get_cached_model(self) -> ZoneNeuralModel | None:
         return self._model
 
+    def stop_background_training(self) -> None:
+        task = self._training_task
+        if task is not None and not task.done():
+            task.cancel()
+        self._training_task = None
+        self._training_sig = None
+        self._training_progress = None
+
+    def clear_model(self) -> None:
+        self.stop_background_training()
+        self._model = None
+        self._model_sig = None
+
     def needs_training(self, zones: dict[str, dict[str, Any]]) -> bool:
         if not any(isinstance(zd, dict) and zd.get("samples") for zd in zones.values()):
             return False
@@ -441,8 +454,12 @@ class FingerprintTracker:
         online_scanners: set[str] | None = None,
         unknown_threshold: float = DEFAULT_UNKNOWN_THRESHOLD,
         device_offset: float = 0.0,
+        allow_sync_train: bool = True,
     ) -> dict[str, Any]:
-        raw = self.get_model(zones).predict(
+        model = self.get_model(zones) if allow_sync_train else self._model
+        if model is None:
+            return {"zone": "unknown", "confidence": 0.0, "min_dist": float("inf"), "scores": {}}
+        raw = model.predict(
             live_rssi,
             online_scanners=online_scanners,
             unknown_threshold=unknown_threshold,
@@ -526,7 +543,7 @@ def zone_quality(
 
     receivers = {r for s in samples for r in (s.get("rssi") or {})}
     if len(zones) >= 2:
-        if model is None:
+        if model is None or zone_name not in getattr(model, "zone_names", ()):
             return {"samples": n, "receivers": len(receivers), "accuracy": None, "rating": "training"}
         step = max(1, n // 30)
         correct = 0

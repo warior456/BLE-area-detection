@@ -423,6 +423,16 @@ class BleAreaAPI(HomeAssistantView):
             if data["zones"].pop(zone, None) is not None:
                 await save_data(hass, data)
                 remove_zone_sensor(hass, zone)
+                tracker: FingerprintTracker | None = bucket.get("fp_tracker")
+                if tracker is not None:
+                    has_remaining = any(
+                        isinstance(zd, dict) and zd.get("samples")
+                        for zd in data["zones"].values()
+                    )
+                    if not has_remaining:
+                        tracker.clear_model()
+                    elif tracker.needs_training(data["zones"]):
+                        tracker.start_background_training(hass, data["zones"])
             return web.json_response(_state_payload(hass))
 
         if action == "rename_device":
@@ -772,6 +782,7 @@ async def _tracking_loop(hass: HomeAssistant) -> None:
                         online_scanners=online_scanners,
                         unknown_threshold=unknown_thresh,
                         device_offset=offset,
+                        allow_sync_train=False,
                     )
                     zone = res["zone"]
                     scores = res.get("scores") or {}
@@ -933,6 +944,17 @@ def _register_services(hass: HomeAssistant) -> None:
             )
         await save_data(hass, data)
         remove_zone_sensor(hass, zone)
+        rt = get_runtime(hass)
+        tracker: FingerprintTracker | None = rt.get("fp_tracker") if rt is not None else None
+        if tracker is not None:
+            has_remaining = any(
+                isinstance(zd, dict) and zd.get("samples")
+                for zd in data["zones"].values()
+            )
+            if not has_remaining:
+                tracker.clear_model()
+            elif tracker.needs_training(data["zones"]):
+                tracker.start_background_training(hass, data["zones"])
 
     for name, fn in (
         ("zone_calibration_start", _start),
@@ -1034,6 +1056,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: BleAreaConfigEntry) -> 
         persons = bucket.pop("persons", None)
         if persons:
             persons.stop()
+        fp_tracker = bucket.pop("fp_tracker", None)
+        if fp_tracker and hasattr(fp_tracker, "stop_background_training"):
+            fp_tracker.stop_background_training()
         for k in ("_dev_reg_unsub", "_area_reg_unsub"):
             unsub = bucket.pop(k, None)
             if unsub:

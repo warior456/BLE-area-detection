@@ -1096,3 +1096,34 @@ def test_remove_zone_sensor_and_prune_person_sensors(monkeypatch):
     assert "sensor.ble_area_person_alice_area" in rt.person_sensors
     assert "sensor.ble_area_person_bob_area" not in rt.person_sensors
     assert "sensor.ble_area_person_bob_area" in removed
+
+
+def test_tracker_no_sync_train_and_stale_zone_quality(monkeypatch):
+    zones = {
+        "Kitchen": {"samples": [{"rssi": {"s1": -55.0, "s2": -80.0}}]},
+        "Garage": {"samples": [{"rssi": {"s1": -85.0, "s2": -50.0}}]},
+    }
+    tracker = fp.FingerprintTracker()
+
+    def _forbid_train(*args, **kwargs):
+        raise AssertionError("ZoneNeuralModel must not be trained synchronously")
+
+    monkeypatch.setattr(fp, "ZoneNeuralModel", _forbid_train)
+    res = tracker.update("dev1", zones, {"s1": -55.0, "s2": -80.0}, allow_sync_train=False)
+    assert res["zone"] == "unknown"
+
+    # A stale model that does not know about a newly added zone should report "training"
+    stale_model = SimpleNamespace(zone_names=["Kitchen", "Garage"])
+    zones_with_new = {**zones, "Bedroom": {"samples": [{"rssi": {"s1": -70.0, "s2": -70.0}}]}}
+    q_new = fp.zone_quality(zones_with_new, "Bedroom", model=stale_model)
+    assert q_new["rating"] == "training"
+    assert q_new["accuracy"] is None
+
+    # clear_model clears cached model and cancels any active task
+    cancelled = []
+    fake_task = SimpleNamespace(done=lambda: False, cancel=lambda: cancelled.append(True))
+    tracker._model = stale_model
+    tracker._training_task = fake_task
+    tracker.clear_model()
+    assert tracker.get_cached_model() is None
+    assert cancelled == [True]
