@@ -11,7 +11,7 @@ Instead of drawing rooms on a map or placing receivers on coordinates, you simpl
 ## Requirements
 
 - Home Assistant **Bluetooth** integration enabled with one or more Bluetooth proxies/adapters (e.g. ESPHome Bluetooth proxies, Shelly, or local BlueZ).
-- Optional (recommended for phones/watches with rotating MAC addresses): Home Assistant's **Private BLE Device** integration, or an iBeacon / static BLE MAC device.
+- Optional (recommended for phones/watches with rotating MAC addresses): Your device's 16-byte BLE Identity Resolving Key (IRK), or an iBeacon / static BLE MAC device.
 
 ---
 
@@ -35,7 +35,7 @@ Go to **Settings → Devices & services → Add integration**, search for **BLE 
 
 1. Open **BLE Areas** in the Home Assistant sidebar.
 2. **Track your devices** under **Tracked Devices & Scanners**:
-   - **Private BLE Devices (IRK):** Click **Track** next to any device configured in Home Assistant's Private BLE Device integration (handles rotating MACs automatically).
+   - **Private BLE Devices (IRK):** Add your device's 16-byte IRK (32 hex characters or Base64) under **Settings → Devices & services → BLE Area Detection → Configure → Add Private BLE device (IRK)** (handles rotating MACs automatically).
    - **Nearby BLE / iBeacons:** Filter by **scanner** (e.g. a specific room's proxy), name/MAC/UUID, **iBeacons only**, or **Min RSSI**, then click **Track**—or expand **Add device manually** to enter an iBeacon UUID/Major/Minor or static MAC.
    - You can **Rename** any tracked device from **Tracked Devices** (or next to the walk device selector); names and entity IDs stay synchronized with Home Assistant.
 3. **Walk-calibrate each room:**

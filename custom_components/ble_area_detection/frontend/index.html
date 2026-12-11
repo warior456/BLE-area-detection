@@ -273,8 +273,8 @@
       if (e.data && e.data.type === "ble-area-auth" && e.data.token) {
         const isNew = e.data.token !== authToken;
         authToken = e.data.token;
-        if (event.data.language && window.BLE_TRANSLATIONS) {
-          window.BLE_TRANSLATIONS.setLanguage(event.data.language);
+        if (e.data.language && window.BLE_TRANSLATIONS) {
+          window.BLE_TRANSLATIONS.setLanguage(e.data.language);
         }
         if (isNew) { deadToken = null; authFails = 0; }
         settleToken();
