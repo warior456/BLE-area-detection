@@ -19,6 +19,7 @@ from homeassistant.helpers import config_validation as cv
 
 from .ble_scanner import BleScannerEngine
 from .const import (
+    CONF_IRK_DEVICES,
     DEFAULT_AGGREGATION_MODE,
     DEFAULT_POLL_INTERVAL_S,
     DEFAULT_RSSI_FILTER_DBM,
@@ -270,11 +271,10 @@ def _state_payload(hass) -> dict:
 
     private_ble_list = []
     if resolver:
-        for k, meta in sorted(resolver.private_ble_entries.items(), key=lambda kv: str(kv[1].get("name") or "").lower()):
+        for k, meta in sorted(resolver.irk_entries.items(), key=lambda kv: str(kv[1].get("name") or "").lower()):
             private_ble_list.append({
                 "key": k,
                 "name": meta["name"],
-                "entry_id": meta["entry_id"],
                 "tracked": k in tracked,
             })
 
@@ -470,15 +470,14 @@ class BleAreaAPI(HomeAssistantView):
 
         if action == "track_private_ble":
             key = str(body.get("key") or "").strip()
-            if not resolver or key not in resolver.private_ble_entries:
+            if not resolver or key not in resolver.irk_entries:
                 return web.Response(status=404, text="Private BLE device not found")
-            meta = resolver.private_ble_entries[key]
+            meta = resolver.irk_entries[key]
             data = copy.deepcopy(get_data(hass))
             data["tracked_devices"][key] = {
                 "key": key,
                 "type": "private_ble",
                 "name": meta["name"],
-                "entry_id": meta["entry_id"],
             }
             await save_data(hass, data)
             resolver.sync_tracked_devices(data["tracked_devices"])
@@ -969,7 +968,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: BleAreaConfigEntry) -> b
     data = await load_data(hass)
 
     resolver = IdentityResolver()
-    resolver.sync_private_ble_entries(hass)
+    resolver.sync_irk_entries((entry.data or {}).get(CONF_IRK_DEVICES))
     resolver.sync_tracked_devices(data.get("tracked_devices") or {})
     bucket.resolver = resolver
 
@@ -1012,7 +1011,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: BleAreaConfigEntry) -> b
 
     def _on_reg_update(event):
         engine.invalidate_registry_cache()
-        resolver.sync_private_ble_entries(hass)
         if event.event_type == "device_registry_updated" and event.data.get("action") == "update":
             dev_id = event.data.get("device_id")
             if dev_id:

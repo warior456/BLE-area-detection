@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 from collections import OrderedDict
+import hashlib
 import logging
 import re
 import time
@@ -49,6 +50,12 @@ def canonical_ibeacon_key(uuid_str: str, major: int, minor: int) -> str:
 def canonical_irk_key(entry_id: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "_", str(entry_id).lower()).strip("_")
     return f"irk_{slug}"
+
+
+def irk_key_from_bytes(irk_bytes: bytes) -> str:
+    """Derive a deterministic canonical device key from 16-byte IRK without exposing raw key bytes."""
+    digest = hashlib.sha256(irk_bytes).hexdigest()[:12]
+    return canonical_irk_key(digest)
 
 
 def parse_irk(raw: Any) -> bytes | None:
@@ -135,8 +142,8 @@ class IdentityResolver:
 
     def __init__(self, encrypt_fn: Callable[[bytes, bytes], bytes] | None = None) -> None:
         self._encrypt_fn = encrypt_fn
-        # key -> {"key", "type", "name", "irk_bytes", "entry_id", "ha_device_id", "via_device"}
-        self.private_ble_entries: dict[str, dict[str, Any]] = {}
+        # key -> {"key", "type", "name", "irk_bytes"}
+        self.irk_entries: dict[str, dict[str, Any]] = {}
         # tracked canonical keys -> metadata
         self.tracked_devices: dict[str, dict[str, Any]] = {}
         # lookup indexes for fast matching
@@ -172,67 +179,37 @@ class IdentityResolver:
                     self._tracked_macs[mac] = key
         self._rebuild_irk_index()
 
-    def sync_private_ble_entries(self, hass) -> None:
-        """Discover configured ``private_ble_device`` entries and their IRKs."""
+    def sync_irk_entries(self, irk_devices: dict[str, dict[str, Any]] | None) -> None:
+        """Load IRK entries configured in this integration's own config entry."""
         found: dict[str, dict[str, Any]] = {}
-        try:
-            entries = hass.config_entries.async_entries("private_ble_device")
-        except Exception:
-            entries = []
-
-        dev_reg = None
-        try:
-            from homeassistant.helpers import device_registry as dr
-
-            dev_reg = dr.async_get(hass)
-        except Exception:
-            pass
-
-        for entry in entries:
-            data = getattr(entry, "data", {}) or {}
-            irk_bytes = parse_irk(data.get("irk"))
+        for raw_key, meta in (irk_devices or {}).items():
+            if not isinstance(meta, dict):
+                continue
+            irk_bytes = parse_irk(meta.get("irk"))
             if irk_bytes is None:
                 continue
-            entry_id = str(getattr(entry, "entry_id", "") or irk_bytes.hex()[:12])
-            key = canonical_irk_key(entry_id)
-            title = str(getattr(entry, "title", "") or f"Private BLE {entry_id[:6]}")
-            ha_device_id = None
-            via_device = None
-            if dev_reg is not None:
-                try:
-                    for dev in getattr(dev_reg, "devices", {}).values():
-                        if entry_id in (getattr(dev, "config_entries", None) or set()):
-                            ha_device_id = dev.id
-                            title = dev.name_by_user or dev.name or title
-                            if getattr(dev, "identifiers", None):
-                                via_device = next(iter(dev.identifiers))
-                            break
-                except Exception:
-                    pass
+            key = str(raw_key or "").strip() or irk_key_from_bytes(irk_bytes)
+            title = str(meta.get("name") or key).strip() or key
             found[key] = {
                 "key": key,
                 "type": "private_ble",
                 "name": title,
                 "irk_bytes": irk_bytes,
-                "entry_id": entry_id,
-                "ha_device_id": ha_device_id,
-                "via_device": via_device,
             }
 
-        changed = set(found.keys()) != set(self.private_ble_entries.keys()) or any(
-            found[k]["irk_bytes"] != self.private_ble_entries[k]["irk_bytes"]
+        changed = set(found.keys()) != set(self.irk_entries.keys()) or any(
+            found[k]["irk_bytes"] != self.irk_entries[k]["irk_bytes"]
             for k in found
         )
-        self.private_ble_entries = found
+        self.irk_entries = found
         if changed:
             self.clear_rpa_cache()
         self._rebuild_irk_index()
 
     def _rebuild_irk_index(self) -> None:
-        """Index all IRKs from tracked private_ble_device entries."""
+        """Index all IRKs from tracked IRK entries."""
         irks: list[tuple[str, bytes]] = []
-        for key, meta in self.private_ble_entries.items():
-            # Tracked explicitly, or if user hasn't filtered, allow matching
+        for key, meta in self.irk_entries.items():
             if key in self.tracked_devices:
                 irks.append((key, meta["irk_bytes"]))
         self._tracked_irks = irks
@@ -293,8 +270,8 @@ class IdentityResolver:
         return None
 
     def device_display_name(self, key: str) -> str | None:
-        if key in self.private_ble_entries:
-            return self.private_ble_entries[key].get("name")
+        if key in self.irk_entries:
+            return self.irk_entries[key].get("name")
         if key in self.tracked_devices:
             return self.tracked_devices[key].get("name")
         return None

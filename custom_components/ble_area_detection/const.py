@@ -3,6 +3,7 @@
 DOMAIN = "ble_area_detection"
 
 # Options / config keys
+CONF_IRK_DEVICES = "irk_devices"
 OPTION_SHOW_SIDEBAR_PANEL = "show_sidebar_panel"
 OPTION_POLL_INTERVAL = "poll_interval"
 OPTION_WALK_POLL_INTERVAL = "walk_poll_interval"

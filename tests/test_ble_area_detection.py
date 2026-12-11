@@ -98,6 +98,7 @@ from ble_area_detection.identity import (  # noqa: E402
     canonical_ibeacon_key,
     canonical_irk_key,
     canonical_mac_key,
+    irk_key_from_bytes,
     parse_ibeacon,
     parse_irk,
 )
@@ -274,10 +275,8 @@ def test_private_ble_irk_resolution_cache_and_rpa_rotation():
     assert irk is not None
 
     resolver = IdentityResolver(encrypt_fn=_fake_encrypt)
-    entry = SimpleNamespace(entry_id="abc123", title="Matteo Phone", data={"irk": irk_hex})
-    hass = SimpleNamespace(config_entries=SimpleNamespace(async_entries=lambda dom: [entry] if dom == "private_ble_device" else []))
-    resolver.sync_private_ble_entries(hass)
-    key = canonical_irk_key("abc123")
+    key = irk_key_from_bytes(irk)
+    resolver.sync_irk_entries({key: {"name": "Matteo Phone", "irk": irk_hex}})
     resolver.sync_tracked_devices({key: {"key": key, "type": "private_ble", "name": "Matteo Phone"}})
 
     rpa1 = _make_rpa(irk, b"\x01\x02\x03")
@@ -588,6 +587,9 @@ def test_config_and_options_flow(monkeypatch):
         def async_show_form(self, *, step_id, data_schema=None, errors=None):
             return {"type": "form", "step_id": step_id, "data_schema": data_schema, "errors": errors or {}}
 
+        def async_show_menu(self, *, step_id, menu_options):
+            return {"type": "menu", "step_id": step_id, "menu_options": list(menu_options)}
+
         def async_create_entry(self, *, title, data):
             return {"type": "create_entry", "title": title, "data": data}
 
@@ -622,16 +624,54 @@ def test_config_and_options_flow(monkeypatch):
     except _AbortFlow as exc:
         assert exc.reason == "single_instance_allowed"
 
-    # 5. Options flow excludes polling intervals and saves options
-    entry = SimpleNamespace(options={"show_sidebar_panel": True})
+    # 5. Options flow shows menu, excludes polling intervals in settings, and manages IRKs in own entry
+    entry = SimpleNamespace(data={}, options={"show_sidebar_panel": True})
+    def _update_entry(e, *, data=None, options=None):
+        if data is not None:
+            e.data = data
+        if options is not None:
+            e.options = options
     opt_flow = _TestOptionsFlow(config_entry=entry)
-    opt_form = asyncio.run(opt_flow.async_step_init(None))
+    opt_flow.hass = SimpleNamespace(
+        config_entries=SimpleNamespace(
+            async_entries=lambda dom: [entry] if dom == "ble_area_detection" else [],
+            async_update_entry=_update_entry,
+        )
+    )
+    opt_menu = asyncio.run(opt_flow.async_step_init(None))
+    assert opt_menu == {"type": "menu", "step_id": "init", "menu_options": ["settings", "add_irk"]}
+
+    opt_form = asyncio.run(opt_flow.async_step_settings(None))
     assert opt_form["type"] == "form"
     assert "poll_interval" not in opt_form["data_schema"]
     assert "walk_poll_interval" not in opt_form["data_schema"]
-    opt_saved = asyncio.run(opt_flow.async_step_init({"show_sidebar_panel": False, "stale_timeout": 30.0}))
+    opt_saved = asyncio.run(opt_flow.async_step_settings({"show_sidebar_panel": False, "stale_timeout": 30.0}))
     assert opt_saved["type"] == "create_entry"
     assert opt_saved["data"]["show_sidebar_panel"] is False
+
+    # Add invalid IRK -> error
+    bad_irk = asyncio.run(opt_flow.async_step_add_irk({"name": "Phone", "irk": "not-a-valid-irk"}))
+    assert bad_irk["type"] == "form"
+    assert bad_irk["errors"] == {"irk": "invalid_irk"}
+
+    # Add valid IRK -> stored in own config entry data
+    irk_hex = "00112233445566778899aabbccddeeff"
+    ok_irk = asyncio.run(opt_flow.async_step_add_irk({"name": "Phone", "irk": irk_hex}))
+    assert ok_irk["type"] == "create_entry"
+    irk_key = irk_key_from_bytes(bytes.fromhex(irk_hex))
+    assert entry.data["irk_devices"][irk_key] == {"name": "Phone", "irk": irk_hex}
+
+    # Duplicate IRK rejected
+    dup_irk = asyncio.run(opt_flow.async_step_add_irk({"name": "Phone 2", "irk": irk_hex}))
+    assert dup_irk["type"] == "form"
+    assert dup_irk["errors"] == {"irk": "irk_already_configured"}
+
+    # Menu now includes remove_irk, and removing clears it from config entry data
+    opt_menu2 = asyncio.run(opt_flow.async_step_init(None))
+    assert "remove_irk" in opt_menu2["menu_options"]
+    rem_res = asyncio.run(opt_flow.async_step_remove_irk({"device": irk_key}))
+    assert rem_res["type"] == "create_entry"
+    assert irk_key not in entry.data["irk_devices"]
 
 
 def test_async_setup_services_and_entity_classes():

@@ -69,17 +69,6 @@ def entity_target(hass, entity: str, suffix: str, label: str) -> tuple[str, str]
 
 
 def find_via_device(hass, entity: str) -> dict | None:
-    rt = get_runtime(hass)
-    resolver = rt.get("resolver") if rt is not None else None
-    if resolver is None:
-        return None
-    pble = resolver.private_ble_entries.get(entity)
-    if not pble:
-        return None
-    if _HAS_VIA_DEVICE_ID and pble.get("ha_device_id"):
-        return {"via_device_id": pble["ha_device_id"]}
-    if pble.get("via_device"):
-        return {"via_device": pble["via_device"]}
     return None
 
 
