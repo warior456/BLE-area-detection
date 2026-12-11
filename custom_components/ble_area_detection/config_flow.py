@@ -159,6 +159,10 @@ class BleAreaLearningOptionsFlow(config_entries.OptionsFlow):
                 vol.Required("irk", default=(user_input or {}).get("irk", "")): str,
             }),
             errors=errors,
+            description_placeholders={
+                "irk_guide_url": "https://github.com/warior456/BLE-area-detection#getting-a-devices-irk",
+                "ha_irk_docs_url": "https://www.home-assistant.io/integrations/private_ble_device/#finding-your-irk",
+            },
         )
 
     async def async_step_remove_irk(self, user_input=None):

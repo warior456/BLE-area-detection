@@ -594,8 +594,14 @@ def test_config_and_options_flow(monkeypatch):
             if self._already:
                 raise _AbortFlow("single_instance_allowed")
 
-        def async_show_form(self, *, step_id, data_schema=None, errors=None):
-            return {"type": "form", "step_id": step_id, "data_schema": data_schema, "errors": errors or {}}
+        def async_show_form(self, *, step_id, data_schema=None, errors=None, description_placeholders=None):
+            return {
+                "type": "form",
+                "step_id": step_id,
+                "data_schema": data_schema,
+                "errors": errors or {},
+                "description_placeholders": description_placeholders or {},
+            }
 
         def async_show_menu(self, *, step_id, menu_options):
             return {"type": "menu", "step_id": step_id, "menu_options": list(menu_options)}
@@ -661,10 +667,12 @@ def test_config_and_options_flow(monkeypatch):
     assert opt_saved["data"]["show_sidebar_panel"] is False
     assert opt_saved["data"]["poll_interval"] == 0.5
 
-    # Add invalid IRK -> error
+    # Add invalid IRK -> error + help URL placeholders
     bad_irk = asyncio.run(opt_flow.async_step_add_irk({"name": "Phone", "irk": "not-a-valid-irk"}))
     assert bad_irk["type"] == "form"
     assert bad_irk["errors"] == {"irk": "invalid_irk"}
+    assert "irk_guide_url" in bad_irk["description_placeholders"]
+    assert "ha_irk_docs_url" in bad_irk["description_placeholders"]
 
     # Add valid IRK -> stored in own config entry data
     irk_hex = "00112233445566778899aabbccddeeff"
