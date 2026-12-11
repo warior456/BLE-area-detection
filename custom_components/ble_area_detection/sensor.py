@@ -202,6 +202,7 @@ class BleAreaZoneSensor(SensorEntity):
         self.entity_id = f"sensor.ble_area_zone_{zslug}"
         self._state = 0
         self._attrs = {"zone": zone_name}
+        self._area_checked = False
 
     @property
     def native_value(self):
@@ -271,19 +272,26 @@ def ensure_zone_sensors(hass) -> None:
             new_ents.append(ent)
     if new_ents and callable(add_cb):
         add_cb(new_ents, update_before_add=False)
+    unchecked = [
+        (zname, zslug, ent)
+        for zname in zones
+        if (zslug := re.sub(r"[^a-z0-9]+", "_", zname.lower()).strip("_"))
+        and (ent := zone_sensors.get(f"sensor.ble_area_zone_{zslug}")) is not None
+        and not getattr(ent, "_area_checked", False)
+    ]
+    if not unchecked:
+        return
     try:
         ent_reg = er.async_get(hass)
-        for zname in zones:
-            zslug = re.sub(r"[^a-z0-9]+", "_", zname.lower()).strip("_")
-            if not zslug:
-                continue
-            area_id = _matching_area_id(hass, zname)
-            if not area_id:
-                continue
+        for zname, zslug, ent in unchecked:
             reg_eid = ent_reg.async_get_entity_id("sensor", DOMAIN, f"ble_area_zone_{zslug}")
-            if reg_eid:
-                entry = ent_reg.async_get(reg_eid)
-                if entry and not entry.area_id:
+            if not reg_eid:
+                continue
+            ent._area_checked = True
+            entry = ent_reg.async_get(reg_eid)
+            if entry and not entry.area_id:
+                area_id = _matching_area_id(hass, zname)
+                if area_id:
                     ent_reg.async_update_entity(reg_eid, area_id=area_id)
     except Exception:
         pass

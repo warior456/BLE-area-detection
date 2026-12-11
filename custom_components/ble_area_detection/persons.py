@@ -214,7 +214,14 @@ class PersonTracker:
             elif ent in slug_to_raw:
                 resolved_timeouts.setdefault(slug_to_raw[ent], to_cfg)
 
-        for pid, p in (data.get("persons") or {}).items():
+        persons_cfg = data.get("persons") or {}
+        if persons_cfg and rt is not None and callable(rt.get("_async_add_entities")):
+            from .sensor import ensure_person_sensors
+
+            ensure_person_sensors(self.hass)
+        person_sensors = (rt.get("person_sensors") if rt is not None else None) or {}
+
+        for pid, p in persons_cfg.items():
             trackers = p.get("trackers") or []
             if not trackers:
                 continue
@@ -236,11 +243,6 @@ class PersonTracker:
                 "trackers": statuses,
                 "since": d.since,
             }
-            if rt is not None and callable(rt.get("_async_add_entities")):
-                from .sensor import ensure_person_sensors
-
-                ensure_person_sensors(self.hass)
-            person_sensors = (rt.get("person_sensors") if rt is not None else None) or {}
             pent = person_sensors.get(eid)
             if pent is not None:
                 if pent._state != new_val or pent._attrs != new_attrs:
