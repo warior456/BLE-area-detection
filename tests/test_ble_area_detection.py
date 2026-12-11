@@ -60,7 +60,12 @@ sys.modules["homeassistant.components.http"].StaticPathConfig = (
 )
 sys.modules["homeassistant.components.frontend"].async_remove_panel = lambda *a, **k: None
 sys.modules["homeassistant.core"].HomeAssistant = object
-sys.modules["homeassistant.core"].callback = lambda f: f
+def _stub_callback(f):
+    setattr(f, "_hass_callback", True)
+    return f
+
+
+sys.modules["homeassistant.core"].callback = _stub_callback
 sys.modules["homeassistant.util"].slugify = lambda s: str(s).lower().replace(" ", "_")
 sys.modules["homeassistant.helpers.config_validation"].config_entry_only_config_schema = lambda d: (lambda c: c)
 sys.modules["homeassistant.helpers.storage"].Store = object
@@ -402,7 +407,7 @@ def test_nearby_per_scanner_rssi_and_pruning():
     from ble_area_detection.identity import IdentityResolver
 
     hass = SimpleNamespace(data={}, config_entries=SimpleNamespace(async_entries=lambda *a, **k: []))
-    engine = BleScannerEngine(hass, IdentityResolver(hass))
+    engine = BleScannerEngine(hass, IdentityResolver())
     engine.scanners = {
         "proxy_bureau": {"source": "proxy_bureau", "name": "ESP32 Desk", "area_name": "Bureau", "online": True},
         "proxy_kitchen": {"source": "proxy_kitchen", "name": "Kitchen Proxy", "area_name": "Keuken", "online": True},
@@ -532,7 +537,7 @@ def test_ignored_scanner_excluded_from_online_and_buffers():
     from ble_area_detection.identity import IdentityResolver
 
     hass = SimpleNamespace(data={}, config_entries=SimpleNamespace(async_entries=lambda *a, **k: []))
-    engine = BleScannerEngine(hass, IdentityResolver(hass))
+    engine = BleScannerEngine(hass, IdentityResolver())
     engine.scanners = {
         "proxy_a": {"source": "proxy_a", "name": "Proxy A", "online": True, "ignored": False},
         "proxy_b": {"source": "proxy_b", "name": "Proxy B", "online": True, "ignored": False},
@@ -629,14 +634,15 @@ def test_config_and_options_flow(monkeypatch):
     except _AbortFlow as exc:
         assert exc.reason == "single_instance_allowed"
 
-    # 5. Options flow shows menu, excludes polling intervals in settings, and manages IRKs in own entry
-    entry = SimpleNamespace(data={}, options={"show_sidebar_panel": True})
+    # 5. Options flow shows menu, excludes polling intervals in settings, preserves existing options, and manages IRKs in own entry
+    entry = SimpleNamespace(data={}, options={"show_sidebar_panel": True, "poll_interval": 0.5})
     def _update_entry(e, *, data=None, options=None):
         if data is not None:
             e.data = data
         if options is not None:
             e.options = options
-    opt_flow = _TestOptionsFlow(config_entry=entry)
+    opt_flow = _TestOptionsFlow()
+    opt_flow.config_entry = entry
     opt_flow.hass = SimpleNamespace(
         config_entries=SimpleNamespace(
             async_entries=lambda dom: [entry] if dom == "ble_area_detection" else [],
@@ -653,6 +659,7 @@ def test_config_and_options_flow(monkeypatch):
     opt_saved = asyncio.run(opt_flow.async_step_settings({"show_sidebar_panel": False, "stale_timeout": 30.0}))
     assert opt_saved["type"] == "create_entry"
     assert opt_saved["data"]["show_sidebar_panel"] is False
+    assert opt_saved["data"]["poll_interval"] == 0.5
 
     # Add invalid IRK -> error
     bad_irk = asyncio.run(opt_flow.async_step_add_irk({"name": "Phone", "irk": "not-a-valid-irk"}))
@@ -1170,12 +1177,16 @@ def test_http_registration_sidebar_sync_and_admin_guard(monkeypatch):
     assert panel_ops[-1][0] == "register"
     assert panel_ops[-1][1]["require_admin"] is True
 
+    # Calling sync again while already registered must be a no-op (no flicker/re-register)
+    ops_before = len(panel_ops)
+    asyncio.run(init_mod._async_sync_sidebar_panel(hass, entry_on))
+    assert len(panel_ops) == ops_before
+
     entry_off = SimpleNamespace(options={"show_sidebar_panel": False})
     asyncio.run(init_mod._async_sync_sidebar_panel(hass, entry_off))
     assert panel_ops[-1] == ("remove", "ble_area_detection")
 
-    # Non-admin POST to BleAreaAPI must be rejected with 403
-    responses = []
+    # Non-admin GET and POST to BleAreaAPI must be rejected with 403
     monkeypatch.setattr(
         init_mod.web,
         "Response",
@@ -1183,5 +1194,183 @@ def test_http_registration_sidebar_sync_and_admin_guard(monkeypatch):
         raising=False,
     )
     req = {"hass_user": SimpleNamespace(is_admin=False)}
+    resp_get = asyncio.run(init_mod.BleAreaAPI().get(req))
+    assert resp_get.status == 403
     resp = asyncio.run(init_mod.BleAreaAPI().post(req))
     assert resp.status == 403
+
+    # Internal error in BleAreaAPI.get must not leak raw exception text
+    monkeypatch.setattr(init_mod, "_state_payload", lambda _h: (_ for _ in ()).throw(RuntimeError("secret-boom")))
+    req_admin = SimpleNamespace(get=lambda k, d=None: SimpleNamespace(is_admin=True) if k == "hass_user" else d, app={"hass": hass})
+    resp_err = asyncio.run(init_mod.BleAreaAPI().get(req_admin))
+    assert resp_err.status == 500
+    assert resp_err.text == "Internal server error"
+    assert "secret-boom" not in resp_err.text
+
+
+def test_scanner_prunes_seen_caches():
+    resolver = IdentityResolver()
+    engine = BleScannerEngine(SimpleNamespace(), resolver)
+
+    # Populate stale and fresh entries in _seen_state and _seen_ts
+    engine._seen_state[("s1", "aa:bb:cc:dd:ee:01")] = (1.0, 100.0, -70)
+    engine._seen_state[("s1", "aa:bb:cc:dd:ee:02")] = (1.0, 500.0, -72)
+    engine._seen_ts[("s1", "aa:bb:cc:dd:ee:01")] = 100.0
+    engine._seen_ts[("s1", "aa:bb:cc:dd:ee:02")] = 500.0
+    engine._seen_state[("s2", "aa:bb:cc:dd:ee:03")] = (1.0, 500.0, -68)
+    engine._seen_ts[("s2", "aa:bb:cc:dd:ee:03")] = 500.0
+
+    # Ignoring s2 immediately clears its seen caches
+    engine.set_ignored_scanners(["s2"])
+    assert ("s2", "aa:bb:cc:dd:ee:03") not in engine._seen_state
+    assert ("s2", "aa:bb:cc:dd:ee:03") not in engine._seen_ts
+
+    # Pruning at t=520 with stale_timeout=25 -> cutoff = 520 - 300 = 220 -> drops t=100, keeps t=500
+    engine._prune_seen_caches(now_mono=520.0, stale_timeout=25.0)
+    assert ("s1", "aa:bb:cc:dd:ee:01") not in engine._seen_state
+    assert ("s1", "aa:bb:cc:dd:ee:01") not in engine._seen_ts
+    assert ("s1", "aa:bb:cc:dd:ee:02") in engine._seen_state
+    assert ("s1", "aa:bb:cc:dd:ee:02") in engine._seen_ts
+
+    # Cap eviction bounds both caches at MAX_SEEN_CACHE_SIZE even when all entries are fresh
+    from ble_area_detection.ble_scanner import MAX_SEEN_CACHE_SIZE
+
+    for i in range(MAX_SEEN_CACHE_SIZE + 25):
+        mac = f"aa:bb:cc:{(i >> 16) & 0xff:02x}:{(i >> 8) & 0xff:02x}:{i & 0xff:02x}"
+        engine._seen_state[("s1", mac)] = (1.0, 600.0 + i * 0.001, -70)
+        engine._seen_ts[("s1", mac)] = 600.0 + i * 0.001
+    engine._prune_seen_caches(now_mono=610.0, stale_timeout=25.0)
+    assert len(engine._seen_state) == MAX_SEEN_CACHE_SIZE
+    assert len(engine._seen_ts) == MAX_SEEN_CACHE_SIZE
+
+
+def test_ensure_zone_sensors_respects_manual_area_clear(monkeypatch):
+    from homeassistant.helpers import area_registry as ar
+    from homeassistant.helpers import entity_registry as er
+    from ble_area_detection.models import BleAreaRuntimeData
+    from ble_area_detection.sensor import ensure_zone_sensors
+
+    reg_entry = SimpleNamespace(entity_id="sensor.ble_area_zone_kitchen", area_id=None)
+    updates = []
+
+    class _FakeER:
+        @staticmethod
+        def async_get_entity_id(domain, platform, unique_id):
+            return "sensor.ble_area_zone_kitchen" if unique_id == "ble_area_zone_kitchen" else None
+
+        @staticmethod
+        def async_get(eid):
+            return reg_entry if eid == "sensor.ble_area_zone_kitchen" else None
+
+        @staticmethod
+        def async_update_entity(eid, **kwargs):
+            updates.append((eid, kwargs))
+            if "area_id" in kwargs:
+                reg_entry.area_id = kwargs["area_id"]
+
+    class _FakeAR:
+        @staticmethod
+        def async_list_areas():
+            return [SimpleNamespace(id="area_kitchen", name="Kitchen", aliases=[])]
+
+    monkeypatch.setattr(er, "async_get", lambda hass: _FakeER(), raising=False)
+    monkeypatch.setattr(ar, "async_get", lambda hass: _FakeAR(), raising=False)
+
+    rt = BleAreaRuntimeData(
+        data={"zones": {"Kitchen": {"samples": []}}},
+        _async_add_entities=lambda ents, update_before_add=False: None,
+    )
+    entry = SimpleNamespace(runtime_data=rt)
+    hass = SimpleNamespace(
+        config_entries=SimpleNamespace(async_entries=lambda dom: [entry] if dom == "ble_area_detection" else [])
+    )
+
+    ensure_zone_sensors(hass)
+    assert reg_entry.area_id == "area_kitchen"
+    assert len(updates) == 1
+
+    # User manually unassigns area in HA; subsequent ensure_zone_sensors must NOT overwrite it
+    reg_entry.area_id = None
+    ensure_zone_sensors(hass)
+    assert reg_entry.area_id is None
+    assert len(updates) == 1
+
+
+def test_background_training_uses_background_task_and_cancels_superseded(monkeypatch):
+    import asyncio
+
+    tracker = fp.FingerprintTracker()
+    created_tasks = []
+
+    def _fake_bg_task(coro, name=None):
+        task = asyncio.create_task(coro)
+        created_tasks.append((name, task))
+        return task
+
+    async def _slow_fit(hass_zones):
+        zones1 = {"Kitchen": {"samples": [{"rssi": {"s1": -55.0}}], "updated_at": 1.0}}
+        zones2 = {"Kitchen": {"samples": [{"rssi": {"s1": -55.0}}, {"rssi": {"s1": -56.0}}], "updated_at": 2.0}}
+        hass = SimpleNamespace(async_create_background_task=_fake_bg_task)
+        t1 = tracker.start_background_training(hass, zones1)
+        t2 = tracker.start_background_training(hass, zones2)
+        assert t1 is not None and t2 is not None and t1 is not t2
+        assert created_tasks[0][0] == "ble_area_detection_train"
+        await asyncio.gather(t1, t2, return_exceptions=True)
+        assert t1.cancelled()
+        assert tracker.get_cached_model() is not None
+
+    asyncio.run(_slow_fit(None))
+
+
+def test_setup_entry_registers_callback_reg_listeners(monkeypatch):
+    import asyncio
+    import ble_area_detection as init_mod
+
+    listeners = {}
+
+    class _FakeBus:
+        @staticmethod
+        def async_listen(event_type, listener):
+            listeners[event_type] = listener
+            return lambda: None
+
+    async def _fake_load_data(hass):
+        return {"zones": {}, "tracked_devices": {}, "ignored_scanners": []}
+
+    async def _fake_noop(*args, **kwargs):
+        return None
+
+    created_bg = []
+
+    def _fake_bg(hass, coro, name=None):
+        coro.close()
+        created_bg.append(name)
+        return SimpleNamespace(cancel=lambda: None)
+
+    monkeypatch.setattr(init_mod, "load_data", _fake_load_data)
+    monkeypatch.setattr(init_mod, "_async_register_http", _fake_noop)
+    monkeypatch.setattr(init_mod, "_async_sync_sidebar_panel", _fake_noop)
+
+    entry = SimpleNamespace(
+        data={},
+        options={},
+        runtime_data=None,
+        add_update_listener=lambda fn: (lambda: None),
+        async_on_unload=lambda fn: None,
+        async_create_background_task=_fake_bg,
+    )
+    hass = SimpleNamespace(
+        bus=_FakeBus(),
+        data={"frontend_panels": {}},
+        config_entries=SimpleNamespace(
+            async_entries=lambda dom: [entry] if dom == "ble_area_detection" else [],
+            async_forward_entry_setups=_fake_noop,
+        ),
+    )
+
+    ok = asyncio.run(init_mod.async_setup_entry(hass, entry))
+    assert ok is True
+    assert "device_registry_updated" in listeners
+    assert "area_registry_updated" in listeners
+    assert getattr(listeners["device_registry_updated"], "_hass_callback", False) is True
+    assert getattr(listeners["area_registry_updated"], "_hass_callback", False) is True

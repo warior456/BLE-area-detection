@@ -387,8 +387,10 @@ class FingerprintTracker:
         if not self.needs_training(zones):
             return None
         sig = self.zones_signature(zones)
-        if self._training_task is not None and not self._training_task.done() and self._training_sig == sig:
-            return self._training_task
+        if self._training_task is not None and not self._training_task.done():
+            if self._training_sig == sig:
+                return self._training_task
+            self._training_task.cancel()
 
         zones_copy = copy.deepcopy(zones)
         zone_count = sum(1 for zd in zones_copy.values() if isinstance(zd, dict) and zd.get("samples"))
@@ -429,7 +431,9 @@ class FingerprintTracker:
                     self._training_progress = None
                     self._training_task = None
 
-        if hasattr(hass, "async_create_task"):
+        if hasattr(hass, "async_create_background_task"):
+            task = hass.async_create_background_task(_runner(), name="ble_area_detection_train")
+        elif hasattr(hass, "async_create_task"):
             task = hass.async_create_task(_runner())
         else:
             task = asyncio.create_task(_runner())

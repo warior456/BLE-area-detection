@@ -62,18 +62,15 @@ class BleAreaLearningConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry):
-        return BleAreaLearningOptionsFlow(config_entry)
+        return BleAreaLearningOptionsFlow()
 
 
 class BleAreaLearningOptionsFlow(config_entries.OptionsFlow):
     """Handle options and IRK device management for BLE Area Detection."""
 
-    def __init__(self, config_entry):
-        self._config_entry = config_entry
-
     async def async_step_init(self, user_input=None):
         """Show options menu: signal settings or Private BLE (IRK) management."""
-        irk_devices = (getattr(self._config_entry, "data", None) or {}).get(CONF_IRK_DEVICES) or {}
+        irk_devices = (getattr(self.config_entry, "data", None) or {}).get(CONF_IRK_DEVICES) or {}
         menu_options = ["settings", "add_irk"]
         if irk_devices:
             menu_options.append("remove_irk")
@@ -82,8 +79,11 @@ class BleAreaLearningOptionsFlow(config_entries.OptionsFlow):
     async def async_step_settings(self, user_input=None):
         """Configure sidebar visibility and BLE signal processing options."""
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
-        opts = self._config_entry.options
+            return self.async_create_entry(
+                title="",
+                data={**dict(self.config_entry.options or {}), **user_input},
+            )
+        opts = self.config_entry.options
         stored_cfg = {}
         if getattr(self, "hass", None) is not None:
             from .storage import get_data
@@ -130,7 +130,7 @@ class BleAreaLearningOptionsFlow(config_entries.OptionsFlow):
     async def async_step_add_irk(self, user_input=None):
         """Add a Private BLE device IRK stored in this integration's own config entry."""
         errors: dict[str, str] = {}
-        entry_data = dict(getattr(self._config_entry, "data", None) or {})
+        entry_data = dict(getattr(self.config_entry, "data", None) or {})
         irk_devices = dict(entry_data.get(CONF_IRK_DEVICES) or {})
 
         if user_input is not None:
@@ -148,9 +148,9 @@ class BleAreaLearningOptionsFlow(config_entries.OptionsFlow):
                     irk_devices[key] = {"name": name, "irk": irk_bytes.hex()}
                     entry_data[CONF_IRK_DEVICES] = irk_devices
                     if getattr(self, "hass", None) is not None and hasattr(self.hass, "config_entries"):
-                        self.hass.config_entries.async_update_entry(self._config_entry, data=entry_data)
+                        self.hass.config_entries.async_update_entry(self.config_entry, data=entry_data)
                         await self._sync_irk_runtime(key, name, irk_devices, add=True)
-                    return self.async_create_entry(title="", data=dict(self._config_entry.options or {}))
+                    return self.async_create_entry(title="", data=dict(self.config_entry.options or {}))
 
         return self.async_show_form(
             step_id="add_irk",
@@ -163,10 +163,10 @@ class BleAreaLearningOptionsFlow(config_entries.OptionsFlow):
 
     async def async_step_remove_irk(self, user_input=None):
         """Remove a configured Private BLE device IRK from this integration's config entry."""
-        entry_data = dict(getattr(self._config_entry, "data", None) or {})
+        entry_data = dict(getattr(self.config_entry, "data", None) or {})
         irk_devices = dict(entry_data.get(CONF_IRK_DEVICES) or {})
         if not irk_devices:
-            return self.async_create_entry(title="", data=dict(self._config_entry.options or {}))
+            return self.async_create_entry(title="", data=dict(self.config_entry.options or {}))
 
         if user_input is not None:
             key = str(user_input.get("device") or "").strip()
@@ -174,9 +174,9 @@ class BleAreaLearningOptionsFlow(config_entries.OptionsFlow):
                 irk_devices.pop(key, None)
                 entry_data[CONF_IRK_DEVICES] = irk_devices
                 if getattr(self, "hass", None) is not None and hasattr(self.hass, "config_entries"):
-                    self.hass.config_entries.async_update_entry(self._config_entry, data=entry_data)
+                    self.hass.config_entries.async_update_entry(self.config_entry, data=entry_data)
                     await self._sync_irk_runtime(key, "", irk_devices, add=False)
-            return self.async_create_entry(title="", data=dict(self._config_entry.options or {}))
+            return self.async_create_entry(title="", data=dict(self.config_entry.options or {}))
 
         choices = {k: str(meta.get("name") or k) for k, meta in irk_devices.items()}
         return self.async_show_form(
@@ -190,7 +190,7 @@ class BleAreaLearningOptionsFlow(config_entries.OptionsFlow):
         self, key: str, name: str, irk_devices: dict[str, dict], *, add: bool
     ) -> None:
         """Keep the running resolver, tracked devices, and sensors in sync."""
-        rt = getattr(self._config_entry, "runtime_data", None)
+        rt = getattr(self.config_entry, "runtime_data", None)
         if rt is None:
             return
         from .sensor import remove_tracked_sensors, sync_tracked_sensors
