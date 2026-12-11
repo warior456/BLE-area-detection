@@ -53,6 +53,11 @@ sys.modules["homeassistant.config_entries"].OptionsFlow = object
 sys.modules["homeassistant.data_entry_flow"].section = lambda schema, options=None: schema
 sys.modules["homeassistant.const"].Platform = types.SimpleNamespace(SENSOR="sensor")
 sys.modules["homeassistant.components.http"].HomeAssistantView = object
+sys.modules["homeassistant.components.http"].StaticPathConfig = (
+    lambda url_path, path, cache_headers=True: SimpleNamespace(
+        url_path=url_path, path=path, cache_headers=cache_headers
+    )
+)
 sys.modules["homeassistant.components.frontend"].async_remove_panel = lambda *a, **k: None
 sys.modules["homeassistant.core"].HomeAssistant = object
 sys.modules["homeassistant.core"].callback = lambda f: f
@@ -353,8 +358,8 @@ def test_walk_session_debounce_and_person_priority_charging():
     assert statuses["watch_1"] == "charging"
     assert statuses["phone_1"] == "active"
 
-    # PersonTracker integration with alias
-    written = {}
+    # PersonTracker integration with alias (publishes via real SensorEntity instances, never states.async_set)
+    added = []
     states_map = {
         "person.matteo": SimpleNamespace(state="home", attributes={"friendly_name": "Matteo"}),
         "sensor.gsm_matteo_ble_area": SimpleNamespace(state="Bureau", attributes={}),
@@ -364,14 +369,6 @@ def test_walk_session_debounce_and_person_priority_charging():
         @staticmethod
         def get(eid):
             return states_map.get(eid)
-
-        @staticmethod
-        def async_set(eid, val, attrs):
-            written[eid] = (val, attrs)
-
-        @staticmethod
-        def async_remove(eid):
-            written.pop(eid, None)
 
     hass = SimpleNamespace(
         states=_States(),
@@ -385,6 +382,7 @@ def test_walk_session_debounce_and_person_priority_charging():
                 "tracking": {"dwell_s": 0, "still_min": 10, "moved_recent_s": 120, "stale_s": 120},
             },
             "live": {"irk_abc": {"zone": "Bureau", "conf": 0.99, "updated": now}},
+            "_async_add_entities": lambda ents, update_before_add=True: added.extend(ents),
         }},
     )
     eid, label = entity_target(hass, "irk_abc", "ble_area", "Area")
@@ -887,3 +885,60 @@ def test_stale_device_removal():
 
     assert asyncio.run(init_mod.async_remove_config_entry_device(hass, entry, active_dev)) is False
     assert asyncio.run(init_mod.async_remove_config_entry_device(hass, entry, stale_dev)) is True
+
+
+def test_person_tracker_never_calls_states_async_set():
+    from ble_area_detection.models import BleAreaRuntimeData
+
+    async_set_called = []
+    rt = BleAreaRuntimeData(
+        data={
+            "zones": {"Bureau": {"samples": []}},
+            "tracked_devices": {"irk_abc": {"key": "irk_abc", "name": "Phone"}},
+            "device_aliases": {"irk_abc": "Phone"},
+            "persons": {"person.matteo": {"trackers": [{"key": "irk_abc", "kind": "phone", "charging": None}]}},
+            "tracking": {"dwell_s": 0, "still_min": 10, "moved_recent_s": 120, "stale_s": 120},
+        },
+        live={"irk_abc": {"zone": "Bureau", "conf": 0.99, "updated": time.time()}},
+    )
+    entry = SimpleNamespace(runtime_data=rt)
+    states_map = {
+        "person.matteo": SimpleNamespace(state="home", attributes={"friendly_name": "Matteo"}),
+        "sensor.phone_ble_area": SimpleNamespace(state="Bureau", attributes={}),
+    }
+    hass = SimpleNamespace(
+        config_entries=SimpleNamespace(async_entries=lambda dom: [entry] if dom == "ble_area_detection" else []),
+        states=SimpleNamespace(
+            get=lambda eid: states_map.get(eid),
+            async_set=lambda *a, **k: async_set_called.append((a, k)),
+            async_remove=lambda *a: None,
+        ),
+        bus=SimpleNamespace(async_fire=lambda *a, **k: None),
+    )
+    pt = PersonTracker(hass)
+    pt.tick(time.time())
+    assert async_set_called == []
+    assert pt.status["person.matteo"]["zone"] == "Bureau"
+
+
+def test_zone_quality_never_trains_without_cached_model(monkeypatch):
+    zones = {
+        "Kitchen": {"samples": [{"rssi": {"s1": -55.0, "s2": -80.0}}]},
+        "Garage": {"samples": [{"rssi": {"s1": -85.0, "s2": -50.0}}]},
+    }
+
+    def _forbid_train(*args, **kwargs):
+        raise AssertionError("ZoneNeuralModel must not be trained synchronously on the event loop")
+
+    monkeypatch.setattr(fp, "ZoneNeuralModel", _forbid_train)
+    q = fp.zone_quality(zones, "Kitchen", model=None)
+    assert q["samples"] == 1
+    assert q["receivers"] == 2
+    assert q["accuracy"] is None
+    assert q["rating"] == "training"
+
+
+def test_frontend_view_removed_in_favor_of_static_paths():
+    import ble_area_detection as init_mod
+
+    assert not hasattr(init_mod, "BleAreaFrontendView")

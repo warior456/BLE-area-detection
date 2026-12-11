@@ -11,7 +11,7 @@ import uuid as uuid_lib
 from aiohttp import web
 from homeassistant.components import panel_custom
 from homeassistant.components.frontend import async_remove_panel
-from homeassistant.components.http import HomeAssistantView
+from homeassistant.components.http import HomeAssistantView, StaticPathConfig
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -334,19 +334,6 @@ def _state_payload(hass) -> dict:
             "charging": charging,
         },
     }
-
-
-class BleAreaFrontendView(HomeAssistantView):
-    url = f"/{DOMAIN}/{{file_name:.+}}"
-    name = f"frontend:{DOMAIN}"
-    requires_auth = False
-
-    async def get(self, request, file_name):
-        root = FRONTEND_DIR.resolve()
-        target = (FRONTEND_DIR / file_name).resolve()
-        if not target.is_relative_to(root) or not target.is_file():
-            return web.Response(status=404)
-        return web.FileResponse(target)
 
 
 class BleAreaAPI(HomeAssistantView):
@@ -981,7 +968,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: BleAreaConfigEntry) -> b
     bucket.live = {}
 
     if not getattr(hass, "_ble_area_views_registered", False):
-        hass.http.register_view(BleAreaFrontendView())
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(f"/{DOMAIN}", str(FRONTEND_DIR), cache_headers=False)]
+        )
         hass.http.register_view(BleAreaAPI())
         setattr(hass, "_ble_area_views_registered", True)
 
