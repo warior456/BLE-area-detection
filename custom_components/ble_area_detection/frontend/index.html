@@ -562,7 +562,7 @@
             <div><b>${esc(p.name)}</b> <span class="hint">(${esc(p.key)})</span></div>
             <div class="row">${p.tracked ? '<span class="tag ok">Tracked</span>' : `<button type="button" class="btn btn-primary btn-sm" data-track-pble="${esc(p.key)}">Track</button>`}</div>
           </div>`).join("")
-        : '<span class="hint">No Private BLE (IRK) devices configured. Add one in <b>Settings → Devices &amp; Services → BLE Area Detection → Configure</b>.</span>';
+        : '<span class="hint">No Private BLE (IRK) devices configured. Add one in <b>Settings → Devices &amp; Services → BLE Area Detection → Configure</b> (<a href="https://github.com/warior456/BLE-area-detection#getting-a-devices-irk" target="_blank" rel="noopener">How to get an IRK</a>).</span>';
 
       const tracked = Object.values(data.tracked_devices || {});
       const timeoutsMap = data.device_timeouts || {};

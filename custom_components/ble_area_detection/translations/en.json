@@ -45,7 +45,7 @@
       },
       "add_irk": {
         "title": "Add Private BLE device (IRK)",
-        "description": "Enter a friendly name and the 16-byte Identity Resolving Key (32 hex characters or Base64) for your phone, watch, or tracker.",
+        "description": "Enter a friendly name and the 16-byte Identity Resolving Key (32 hex characters or Base64) for your phone, watch, or tracker. Need help finding your IRK? See the [IRK guide](https://github.com/warior456/BLE-area-detection#getting-a-devices-irk) or [Home Assistant's Private BLE documentation](https://www.home-assistant.io/integrations/private_ble_device/#finding-your-irk).",
         "data": {
           "name": "Device name",
           "irk": "Identity Resolving Key (IRK)"
