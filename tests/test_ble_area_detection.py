@@ -1127,3 +1127,61 @@ def test_tracker_no_sync_train_and_stale_zone_quality(monkeypatch):
     tracker.clear_model()
     assert tracker.get_cached_model() is None
     assert cancelled == [True]
+
+
+def test_http_registration_sidebar_sync_and_admin_guard(monkeypatch):
+    import asyncio
+    import ble_area_detection as init_mod
+    from ble_area_detection.models import get_runtime
+
+    static_calls = []
+    view_calls = []
+
+    class _FakeHttp:
+        async def async_register_static_paths(self, configs):
+            static_calls.append(configs)
+
+        def register_view(self, view):
+            view_calls.append(view)
+
+    hass = SimpleNamespace(http=_FakeHttp(), data={"frontend_panels": {}})
+    asyncio.run(init_mod._async_register_http(hass))
+    asyncio.run(init_mod._async_register_http(hass))
+    assert len(static_calls) == 1
+    assert len(view_calls) == 1
+    assert not hasattr(hass, "_ble_area_views_registered")
+    assert get_runtime(hass) is None
+
+    panel_ops = []
+
+    async def _fake_register_panel(hass_arg, **kwargs):
+        hass_arg.data["frontend_panels"][kwargs["frontend_url_path"]] = kwargs
+        panel_ops.append(("register", kwargs))
+
+    def _fake_remove_panel(hass_arg, url_path):
+        hass_arg.data["frontend_panels"].pop(url_path, None)
+        panel_ops.append(("remove", url_path))
+
+    monkeypatch.setattr(init_mod.panel_custom, "async_register_panel", _fake_register_panel, raising=False)
+    monkeypatch.setattr(init_mod, "async_remove_panel", _fake_remove_panel)
+
+    entry_on = SimpleNamespace(options={"show_sidebar_panel": True})
+    asyncio.run(init_mod._async_sync_sidebar_panel(hass, entry_on))
+    assert panel_ops[-1][0] == "register"
+    assert panel_ops[-1][1]["require_admin"] is True
+
+    entry_off = SimpleNamespace(options={"show_sidebar_panel": False})
+    asyncio.run(init_mod._async_sync_sidebar_panel(hass, entry_off))
+    assert panel_ops[-1] == ("remove", "ble_area_detection")
+
+    # Non-admin POST to BleAreaAPI must be rejected with 403
+    responses = []
+    monkeypatch.setattr(
+        init_mod.web,
+        "Response",
+        lambda status=200, text="": SimpleNamespace(status=status, text=text),
+        raising=False,
+    )
+    req = {"hass_user": SimpleNamespace(is_admin=False)}
+    resp = asyncio.run(init_mod.BleAreaAPI().post(req))
+    assert resp.status == 403

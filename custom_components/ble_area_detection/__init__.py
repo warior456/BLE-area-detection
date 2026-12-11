@@ -345,6 +345,9 @@ class BleAreaAPI(HomeAssistantView):
             return web.Response(status=500, text=f"Internal error: {e}")
 
     async def post(self, request):
+        user = request.get("hass_user")
+        if user is not None and not getattr(user, "is_admin", False):
+            return web.Response(status=403, text="Admin access required")
         hass = request.app["hass"]
         try:
             body = await request.json()
@@ -965,8 +968,50 @@ def _register_services(hass: HomeAssistant) -> None:
             hass.services.async_register(DOMAIN, name, fn)
 
 
+_HTTP_REGISTERED_KEY = f"{DOMAIN}_http_registered"
+
+
+async def _async_register_http(hass: HomeAssistant) -> None:
+    """Register static frontend assets and API view once per Home Assistant instance."""
+    http = getattr(hass, "http", None)
+    if http is None:
+        return
+    hass_data = getattr(hass, "data", None)
+    if isinstance(hass_data, dict) and hass_data.get(_HTTP_REGISTERED_KEY):
+        return
+    await http.async_register_static_paths(
+        [StaticPathConfig(f"/{DOMAIN}", str(FRONTEND_DIR), cache_headers=False)]
+    )
+    http.register_view(BleAreaAPI())
+    if isinstance(hass_data, dict):
+        hass_data[_HTTP_REGISTERED_KEY] = True
+
+
+async def _async_sync_sidebar_panel(hass: HomeAssistant, entry: BleAreaConfigEntry) -> None:
+    """Register or remove the sidebar panel to match entry.options."""
+    hass_data = getattr(hass, "data", None)
+    panels = hass_data.get("frontend_panels", {}) if isinstance(hass_data, dict) else {}
+    show_panel = entry.options.get(OPTION_SHOW_SIDEBAR_PANEL, True)
+    if show_panel:
+        if DOMAIN in panels:
+            async_remove_panel(hass, DOMAIN)
+        await panel_custom.async_register_panel(
+            hass,
+            frontend_url_path=DOMAIN,
+            webcomponent_name="ble-area-panel",
+            module_url=f"/{DOMAIN}/ble-area-panel.js",
+            sidebar_title="BLE Areas",
+            sidebar_icon="mdi:floor-plan",
+            require_admin=True,
+            embed_iframe=False,
+        )
+    elif DOMAIN in panels:
+        async_remove_panel(hass, DOMAIN)
+
+
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     _register_services(hass)
+    await _async_register_http(hass)
     return True
 
 
@@ -988,26 +1033,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: BleAreaConfigEntry) -> b
     bucket.fp_tracker = FingerprintTracker()
     bucket.live = {}
 
-    if not getattr(hass, "_ble_area_views_registered", False):
-        await hass.http.async_register_static_paths(
-            [StaticPathConfig(f"/{DOMAIN}", str(FRONTEND_DIR), cache_headers=False)]
-        )
-        hass.http.register_view(BleAreaAPI())
-        setattr(hass, "_ble_area_views_registered", True)
+    await _async_register_http(hass)
+    await _async_sync_sidebar_panel(hass, entry)
 
-    if entry.options.get(OPTION_SHOW_SIDEBAR_PANEL, True):
-        if DOMAIN in hass.data.get("frontend_panels", {}):
-            async_remove_panel(hass, DOMAIN)
-        await panel_custom.async_register_panel(
-            hass,
-            frontend_url_path=DOMAIN,
-            webcomponent_name="ble-area-panel",
-            module_url=f"/{DOMAIN}/ble-area-panel.js",
-            sidebar_title="BLE Areas",
-            sidebar_icon="mdi:floor-plan",
-            require_admin=False,
-            embed_iframe=False,
-        )
+    if hasattr(entry, "add_update_listener") and hasattr(entry, "async_on_unload"):
+        entry.async_on_unload(entry.add_update_listener(_async_sync_sidebar_panel))
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
