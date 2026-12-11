@@ -537,7 +537,7 @@
         const q = z.quality || {};
         return `<div class="zrow">
           <div><b>${esc(z.name)}</b> <span class="hint">(${esc(z.floor)})</span><br>
-          <span class="hint">${q.samples || 0} samples · ${q.receivers || 0} scanners · quality: <b>${esc(q.rating || "poor")}</b> (${Math.round((q.accuracy || 0) * 100)}%)</span></div>
+          <span class="hint">${q.samples || 0} samples · ${q.receivers || 0} scanners · quality: <b>${esc(q.rating || "poor")}</b>${q.accuracy == null ? "" : ` (${Math.round(q.accuracy * 100)}%)`}</span></div>
           <button type="button" class="btn btn-sm" data-clear="${esc(z.name)}">Clear</button>
         </div>`;
       }).join("") : '<span class="hint">No areas calibrated yet.</span>';
