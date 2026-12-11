@@ -60,7 +60,12 @@ sys.modules["homeassistant.util"].slugify = lambda s: str(s).lower().replace(" "
 sys.modules["homeassistant.helpers.config_validation"].config_entry_only_config_schema = lambda d: (lambda c: c)
 sys.modules["homeassistant.helpers.storage"].Store = object
 sys.modules["homeassistant.helpers.entity"].DeviceInfo = dict
-sys.modules["homeassistant.components.sensor"].SensorEntity = object
+class _StubSensorEntity:
+    def async_write_ha_state(self):
+        pass
+
+
+sys.modules["homeassistant.components.sensor"].SensorEntity = _StubSensorEntity
 sys.modules["homeassistant.helpers.issue_registry"].IssueSeverity = types.SimpleNamespace(WARNING="warning", ERROR="error")
 
 
@@ -388,8 +393,10 @@ def test_walk_session_debounce_and_person_priority_charging():
 
     pt = PersonTracker(hass)
     pt.tick(now)
-    assert written["sensor.ble_area_person_matteo_area"][0] == "Bureau"
-    assert written["sensor.ble_area_zone_bureau"][0] == "1"
+    person_sensors = hass.data["ble_area_detection"]["person_sensors"]
+    zone_sensors = hass.data["ble_area_detection"]["zone_sensors"]
+    assert person_sensors["sensor.ble_area_person_matteo_area"].native_value == "Bureau"
+    assert zone_sensors["sensor.ble_area_zone_bureau"].native_value == 1
 
 
 def test_nearby_per_scanner_rssi_and_pruning():

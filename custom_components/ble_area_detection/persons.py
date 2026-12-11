@@ -90,7 +90,6 @@ class PersonTracker:
         self.hass = hass
         self.dwell: dict[str, Dwell] = {}
         self.status: dict[str, dict] = {}
-        self._published: set[str] = set()
         self._task = None
 
     def start(self, entry=None) -> None:
@@ -110,9 +109,6 @@ class PersonTracker:
         if self._task:
             self._task.cancel()
             self._task = None
-        for eid in list(self._published):
-            self.hass.states.async_remove(eid)
-        self._published.clear()
 
     async def _run(self) -> None:
         while True:
@@ -210,7 +206,6 @@ class PersonTracker:
             elif ent in slug_to_raw:
                 live_by_key[slug_to_raw[ent]] = rec
 
-        seen: set[str] = set()
         zone_counts: dict[str, int] = {z: 0 for z in (data.get("zones") or {})}
 
         raw_timeouts = data.get("device_timeouts") or {}
@@ -255,14 +250,6 @@ class PersonTracker:
                     pent._state = new_val
                     pent._attrs = new_attrs
                     pent.async_write_ha_state()
-            else:
-                seen.add(eid)
-                self.hass.states.async_set(eid, new_val, {
-                    "friendly_name": f"{name} BLE Area",
-                    "icon": "mdi:account-badge",
-                    **new_attrs,
-                })
-                self._published.add(eid)
             if d.value in zone_counts:
                 zone_counts[d.value] += 1
             if changed and old is not None:
@@ -270,6 +257,10 @@ class PersonTracker:
                     "person": pid, "from": old, "to": d.value, "tracker": key,
                 })
 
+        if rt is not None and callable(rt.get("_async_add_entities")):
+            from .sensor import ensure_zone_sensors
+
+            ensure_zone_sensors(self.hass)
         zone_sensors = (rt.get("zone_sensors") if rt is not None else None) or {}
         for zname, cnt in zone_counts.items():
             zslug = re.sub(r"[^a-z0-9]+", "_", zname.lower()).strip("_")
@@ -277,19 +268,6 @@ class PersonTracker:
                 continue
             zeid = f"sensor.ble_area_zone_{zslug}"
             ent = zone_sensors.get(zeid)
-            if ent is not None:
-                if ent._state != cnt:
-                    ent._state = cnt
-                    ent.async_write_ha_state()
-            else:
-                seen.add(zeid)
-                self.hass.states.async_set(zeid, str(cnt), {
-                    "friendly_name": f"{zname} people",
-                    "icon": "mdi:account-group",
-                    "zone": zname,
-                })
-                self._published.add(zeid)
-
-        for eid in list(self._published - seen):
-            self.hass.states.async_remove(eid)
-            self._published.discard(eid)
+            if ent is not None and ent._state != cnt:
+                ent._state = cnt
+                ent.async_write_ha_state()

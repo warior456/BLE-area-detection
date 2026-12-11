@@ -260,8 +260,10 @@ def ensure_zone_sensors(hass) -> None:
     bucket = get_runtime(hass)
     if bucket is None:
         return
-    zone_sensors = bucket.setdefault("zone_sensors", {})
     add_cb = bucket.get("_async_add_entities")
+    if not callable(add_cb):
+        return
+    zone_sensors = bucket.setdefault("zone_sensors", {})
     zones = get_data(hass).get("zones") or {}
     new_ents = []
     for zname in zones:
