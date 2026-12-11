@@ -516,8 +516,6 @@ def zone_quality(
     zones: dict[str, dict[str, Any]],
     zone_name: str,
     model: ZoneNeuralModel | None = None,
-    *,
-    allow_train: bool = False,
 ) -> dict[str, Any]:
     """Compute sample coverage and training-fit accuracy for a zone."""
     zdata = zones.get(zone_name) or {}
@@ -529,9 +527,7 @@ def zone_quality(
     receivers = {r for s in samples for r in (s.get("rssi") or {})}
     if len(zones) >= 2:
         if model is None:
-            if not allow_train:
-                return {"samples": n, "receivers": len(receivers), "accuracy": None, "rating": "training"}
-            model = ZoneNeuralModel(zones)
+            return {"samples": n, "receivers": len(receivers), "accuracy": None, "rating": "training"}
         step = max(1, n // 30)
         correct = 0
         tested = 0

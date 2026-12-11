@@ -28,8 +28,6 @@ STORAGE_KEY = "ble_area_detection_data"
 
 DEFAULT_TRACKING = {
     "dwell_s": 10,
-    "still_min": 10,
-    "moved_recent_s": 120,
     "stale_s": 120,
 }
 

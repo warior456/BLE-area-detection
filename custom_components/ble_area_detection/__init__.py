@@ -20,13 +20,6 @@ from homeassistant.helpers import config_validation as cv
 from .ble_scanner import BleScannerEngine
 from .const import (
     CONF_IRK_DEVICES,
-    DEFAULT_AGGREGATION_MODE,
-    DEFAULT_POLL_INTERVAL_S,
-    DEFAULT_RSSI_FILTER_DBM,
-    DEFAULT_SMOOTHING_WINDOW_S,
-    DEFAULT_STALE_TIMEOUT_S,
-    DEFAULT_UNKNOWN_THRESHOLD,
-    DEFAULT_WALK_POLL_INTERVAL_S,
     DEFAULT_WALK_SAMPLE_WINDOW_S,
     DOMAIN,
     OPTION_AGGREGATION_MODE,

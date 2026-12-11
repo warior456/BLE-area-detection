@@ -19,7 +19,6 @@ TICK_S = 5
 
 
 def tracker_status(
-    t: dict,
     info: dict | None,
     now: float,
     cfg: dict,
@@ -47,7 +46,6 @@ def pick_tracker(
     to_map = device_timeouts or {}
     status = {
         t["key"]: tracker_status(
-            t,
             infos.get(t["key"]),
             now,
             cfg,

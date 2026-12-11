@@ -17,8 +17,6 @@ from .storage import get_data
 
 _LOGGER = logging.getLogger(__name__)
 
-_HAS_VIA_DEVICE_ID = "via_device_id" in getattr(DeviceInfo, "_field_set", ())
-
 SENSOR_KINDS = [
     ("ble_area", "Area"),
     ("ble_nearest_area", "Nearest Area"),
@@ -66,10 +64,6 @@ def entity_target(hass, entity: str, suffix: str, label: str) -> tuple[str, str]
     if alias:
         return f"sensor.{alias_slug(alias, entity)}_{suffix}", label
     return f"sensor.{entity}_{suffix}", label
-
-
-def find_via_device(hass, entity: str) -> dict | None:
-    return None
 
 
 def apply_device_alias(hass, entity: str, alias: str) -> None:
@@ -121,12 +115,11 @@ def ensure_sensors_for_entity(hass, entity: str, sensors_cache: dict, new_sensor
     ]
     if not missing:
         return
-    via = find_via_device(hass, entity)
     alias = resolve_device_alias(hass, entity)
     for suffix, label in missing:
         cache_key = f"sensor.{entity}_{suffix}"
         target_eid, _ = entity_target(hass, entity, suffix, label)
-        sensor = BleAreaSensor(label, f"{suffix}_{entity}", target_eid, entity, via, alias=alias)
+        sensor = BleAreaSensor(label, f"{suffix}_{entity}", target_eid, entity, alias=alias)
         sensors_cache[cache_key] = sensor
         new_sensors.append(sensor)
 
@@ -172,7 +165,6 @@ class BleAreaSensor(SensorEntity):
         unique_id: str,
         entity_id: str,
         device_key: str,
-        via_device: dict | None,
         alias: str | None = None,
     ) -> None:
         self._attr_name = name
@@ -185,7 +177,6 @@ class BleAreaSensor(SensorEntity):
             name=alias or device_key,
             manufacturer="BLE Area Detection",
             model="Walk-Calibrated BLE Area",
-            **(via_device or {}),
         )
 
     @property
