@@ -11,21 +11,15 @@ import uuid as uuid_lib
 from aiohttp import web
 from homeassistant.components import panel_custom
 from homeassistant.components.frontend import async_remove_panel
-from homeassistant.components.http import HomeAssistantView
+from homeassistant.components.http import HomeAssistantView, StaticPathConfig
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
 from .ble_scanner import BleScannerEngine
 from .const import (
-    DEFAULT_AGGREGATION_MODE,
-    DEFAULT_POLL_INTERVAL_S,
-    DEFAULT_RSSI_FILTER_DBM,
-    DEFAULT_SMOOTHING_WINDOW_S,
-    DEFAULT_STALE_TIMEOUT_S,
-    DEFAULT_UNKNOWN_THRESHOLD,
-    DEFAULT_WALK_POLL_INTERVAL_S,
+    CONF_IRK_DEVICES,
     DEFAULT_WALK_SAMPLE_WINDOW_S,
     DOMAIN,
     OPTION_AGGREGATION_MODE,
@@ -58,7 +52,9 @@ from .sensor import (
     apply_device_alias,
     ensure_person_sensors,
     ensure_zone_sensors,
+    prune_person_sensors,
     remove_tracked_sensors,
+    remove_zone_sensor,
     sync_tracked_sensors,
     tracked_device_name,
 )
@@ -102,7 +98,8 @@ def _update_sensor_state(hass, cache_key: str, state: str, attrs: dict | None = 
     ent._state = state
     if attrs is not None:
         ent._attrs = attrs
-    ent.async_write_ha_state()
+    if getattr(ent, "hass", None) is not None:
+        ent.async_write_ha_state()
 
 
 async def _save_walk_samples(
@@ -270,11 +267,10 @@ def _state_payload(hass) -> dict:
 
     private_ble_list = []
     if resolver:
-        for k, meta in sorted(resolver.private_ble_entries.items(), key=lambda kv: str(kv[1].get("name") or "").lower()):
+        for k, meta in sorted(resolver.irk_entries.items(), key=lambda kv: str(kv[1].get("name") or "").lower()):
             private_ble_list.append({
                 "key": k,
                 "name": meta["name"],
-                "entry_id": meta["entry_id"],
                 "tracked": k in tracked,
             })
 
@@ -336,32 +332,25 @@ def _state_payload(hass) -> dict:
     }
 
 
-class BleAreaFrontendView(HomeAssistantView):
-    url = f"/{DOMAIN}/{{file_name:.+}}"
-    name = f"frontend:{DOMAIN}"
-    requires_auth = False
-
-    async def get(self, request, file_name):
-        root = FRONTEND_DIR.resolve()
-        target = (FRONTEND_DIR / file_name).resolve()
-        if not target.is_relative_to(root) or not target.is_file():
-            return web.Response(status=404)
-        return web.FileResponse(target)
-
-
 class BleAreaAPI(HomeAssistantView):
     url = f"/api/{DOMAIN}/state"
     name = f"api:{DOMAIN}:state"
     requires_auth = True
 
     async def get(self, request):
+        user = request.get("hass_user")
+        if user is not None and not getattr(user, "is_admin", False):
+            return web.Response(status=403, text="Admin access required")
         try:
             return web.json_response(_state_payload(request.app["hass"]))
         except Exception as e:
             _LOGGER.exception("BLE Area state GET failed: %s", e)
-            return web.Response(status=500, text=f"Internal error: {e}")
+            return web.Response(status=500, text="Internal server error")
 
     async def post(self, request):
+        user = request.get("hass_user")
+        if user is not None and not getattr(user, "is_admin", False):
+            return web.Response(status=403, text="Admin access required")
         hass = request.app["hass"]
         try:
             body = await request.json()
@@ -439,6 +428,17 @@ class BleAreaAPI(HomeAssistantView):
             data = copy.deepcopy(get_data(hass))
             if data["zones"].pop(zone, None) is not None:
                 await save_data(hass, data)
+                remove_zone_sensor(hass, zone)
+                tracker: FingerprintTracker | None = bucket.get("fp_tracker")
+                if tracker is not None:
+                    has_remaining = any(
+                        isinstance(zd, dict) and zd.get("samples")
+                        for zd in data["zones"].values()
+                    )
+                    if not has_remaining:
+                        tracker.clear_model()
+                    elif tracker.needs_training(data["zones"]):
+                        tracker.start_background_training(hass, data["zones"])
             return web.json_response(_state_payload(hass))
 
         if action == "rename_device":
@@ -463,6 +463,7 @@ class BleAreaAPI(HomeAssistantView):
             data["persons"] = persons_in
             await save_data(hass, data)
             ensure_person_sensors(hass)
+            prune_person_sensors(hass)
             persons_rt: PersonTracker | None = bucket.get("persons")
             if persons_rt:
                 persons_rt.tick(time.time())
@@ -470,15 +471,14 @@ class BleAreaAPI(HomeAssistantView):
 
         if action == "track_private_ble":
             key = str(body.get("key") or "").strip()
-            if not resolver or key not in resolver.private_ble_entries:
+            if not resolver or key not in resolver.irk_entries:
                 return web.Response(status=404, text="Private BLE device not found")
-            meta = resolver.private_ble_entries[key]
+            meta = resolver.irk_entries[key]
             data = copy.deepcopy(get_data(hass))
             data["tracked_devices"][key] = {
                 "key": key,
                 "type": "private_ble",
                 "name": meta["name"],
-                "entry_id": meta["entry_id"],
             }
             await save_data(hass, data)
             resolver.sync_tracked_devices(data["tracked_devices"])
@@ -788,6 +788,7 @@ async def _tracking_loop(hass: HomeAssistant) -> None:
                         online_scanners=online_scanners,
                         unknown_threshold=unknown_thresh,
                         device_offset=offset,
+                        allow_sync_train=False,
                     )
                     zone = res["zone"]
                     scores = res.get("scores") or {}
@@ -948,6 +949,18 @@ def _register_services(hass: HomeAssistant) -> None:
                 translation_placeholders={"zone": zone},
             )
         await save_data(hass, data)
+        remove_zone_sensor(hass, zone)
+        rt = get_runtime(hass)
+        tracker: FingerprintTracker | None = rt.get("fp_tracker") if rt is not None else None
+        if tracker is not None:
+            has_remaining = any(
+                isinstance(zd, dict) and zd.get("samples")
+                for zd in data["zones"].values()
+            )
+            if not has_remaining:
+                tracker.clear_model()
+            elif tracker.needs_training(data["zones"]):
+                tracker.start_background_training(hass, data["zones"])
 
     for name, fn in (
         ("zone_calibration_start", _start),
@@ -958,8 +971,49 @@ def _register_services(hass: HomeAssistant) -> None:
             hass.services.async_register(DOMAIN, name, fn)
 
 
+_HTTP_REGISTERED_KEY = f"{DOMAIN}_http_registered"
+
+
+async def _async_register_http(hass: HomeAssistant) -> None:
+    """Register static frontend assets and API view once per Home Assistant instance."""
+    http = getattr(hass, "http", None)
+    if http is None:
+        return
+    hass_data = getattr(hass, "data", None)
+    if isinstance(hass_data, dict) and hass_data.get(_HTTP_REGISTERED_KEY):
+        return
+    await http.async_register_static_paths(
+        [StaticPathConfig(f"/{DOMAIN}", str(FRONTEND_DIR), cache_headers=False)]
+    )
+    http.register_view(BleAreaAPI())
+    if isinstance(hass_data, dict):
+        hass_data[_HTTP_REGISTERED_KEY] = True
+
+
+async def _async_sync_sidebar_panel(hass: HomeAssistant, entry: BleAreaConfigEntry) -> None:
+    """Register or remove the sidebar panel to match entry.options."""
+    hass_data = getattr(hass, "data", None)
+    panels = hass_data.get("frontend_panels", {}) if isinstance(hass_data, dict) else {}
+    show_panel = entry.options.get(OPTION_SHOW_SIDEBAR_PANEL, True)
+    if show_panel:
+        if DOMAIN not in panels:
+            await panel_custom.async_register_panel(
+                hass,
+                frontend_url_path=DOMAIN,
+                webcomponent_name="ble-area-panel",
+                module_url=f"/{DOMAIN}/ble-area-panel.js",
+                sidebar_title="BLE Areas",
+                sidebar_icon="mdi:floor-plan",
+                require_admin=True,
+                embed_iframe=False,
+            )
+    elif DOMAIN in panels:
+        async_remove_panel(hass, DOMAIN)
+
+
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     _register_services(hass)
+    await _async_register_http(hass)
     return True
 
 
@@ -969,7 +1023,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: BleAreaConfigEntry) -> b
     data = await load_data(hass)
 
     resolver = IdentityResolver()
-    resolver.sync_private_ble_entries(hass)
+    resolver.sync_irk_entries((entry.data or {}).get(CONF_IRK_DEVICES))
     resolver.sync_tracked_devices(data.get("tracked_devices") or {})
     bucket.resolver = resolver
 
@@ -981,24 +1035,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: BleAreaConfigEntry) -> b
     bucket.fp_tracker = FingerprintTracker()
     bucket.live = {}
 
-    if not getattr(hass, "_ble_area_views_registered", False):
-        hass.http.register_view(BleAreaFrontendView())
-        hass.http.register_view(BleAreaAPI())
-        setattr(hass, "_ble_area_views_registered", True)
+    await _async_register_http(hass)
+    await _async_sync_sidebar_panel(hass, entry)
 
-    if entry.options.get(OPTION_SHOW_SIDEBAR_PANEL, True):
-        if DOMAIN in hass.data.get("frontend_panels", {}):
-            async_remove_panel(hass, DOMAIN)
-        await panel_custom.async_register_panel(
-            hass,
-            frontend_url_path=DOMAIN,
-            webcomponent_name="ble-area-panel",
-            module_url=f"/{DOMAIN}/ble-area-panel.js",
-            sidebar_title="BLE Areas",
-            sidebar_icon="mdi:floor-plan",
-            require_admin=False,
-            embed_iframe=False,
-        )
+    if hasattr(entry, "add_update_listener") and hasattr(entry, "async_on_unload"):
+        entry.async_on_unload(entry.add_update_listener(_async_sync_sidebar_panel))
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -1010,9 +1051,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: BleAreaConfigEntry) -> b
         hass, _tracking_loop(hass), name=f"{DOMAIN}_tracking"
     )
 
+    @callback
     def _on_reg_update(event):
         engine.invalidate_registry_cache()
-        resolver.sync_private_ble_entries(hass)
         if event.event_type == "device_registry_updated" and event.data.get("action") == "update":
             dev_id = event.data.get("device_id")
             if dev_id:
@@ -1048,6 +1089,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: BleAreaConfigEntry) -> 
         persons = bucket.pop("persons", None)
         if persons:
             persons.stop()
+        fp_tracker = bucket.pop("fp_tracker", None)
+        if fp_tracker and hasattr(fp_tracker, "stop_background_training"):
+            fp_tracker.stop_background_training()
         for k in ("_dev_reg_unsub", "_area_reg_unsub"):
             unsub = bucket.pop(k, None)
             if unsub:

@@ -5,7 +5,6 @@ class BleAreaPanel extends HTMLElement {
     this._lastToken = null;
     this._lastLang = null;
     this._onMessage = this._onMessage.bind(this);
-    window.addEventListener("message", this._onMessage);
   }
 
   set hass(hass) {
@@ -18,6 +17,7 @@ class BleAreaPanel extends HTMLElement {
   set panel(_v) {}
 
   connectedCallback() {
+    window.addEventListener("message", this._onMessage);
     if (this._iframe) {
       this._lastToken = null;
       this._pushToken(true);
@@ -42,6 +42,10 @@ class BleAreaPanel extends HTMLElement {
     iframe.style.display = "block";
     this._iframe = iframe;
     this.appendChild(iframe);
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener("message", this._onMessage);
   }
 
   _onMessage(event) {

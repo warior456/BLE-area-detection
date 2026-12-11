@@ -353,6 +353,19 @@ class FingerprintTracker:
     def get_cached_model(self) -> ZoneNeuralModel | None:
         return self._model
 
+    def stop_background_training(self) -> None:
+        task = self._training_task
+        if task is not None and not task.done():
+            task.cancel()
+        self._training_task = None
+        self._training_sig = None
+        self._training_progress = None
+
+    def clear_model(self) -> None:
+        self.stop_background_training()
+        self._model = None
+        self._model_sig = None
+
     def needs_training(self, zones: dict[str, dict[str, Any]]) -> bool:
         if not any(isinstance(zd, dict) and zd.get("samples") for zd in zones.values()):
             return False
@@ -374,8 +387,10 @@ class FingerprintTracker:
         if not self.needs_training(zones):
             return None
         sig = self.zones_signature(zones)
-        if self._training_task is not None and not self._training_task.done() and self._training_sig == sig:
-            return self._training_task
+        if self._training_task is not None and not self._training_task.done():
+            if self._training_sig == sig:
+                return self._training_task
+            self._training_task.cancel()
 
         zones_copy = copy.deepcopy(zones)
         zone_count = sum(1 for zd in zones_copy.values() if isinstance(zd, dict) and zd.get("samples"))
@@ -416,7 +431,9 @@ class FingerprintTracker:
                     self._training_progress = None
                     self._training_task = None
 
-        if hasattr(hass, "async_create_task"):
+        if hasattr(hass, "async_create_background_task"):
+            task = hass.async_create_background_task(_runner(), name="ble_area_detection_train")
+        elif hasattr(hass, "async_create_task"):
             task = hass.async_create_task(_runner())
         else:
             task = asyncio.create_task(_runner())
@@ -441,8 +458,12 @@ class FingerprintTracker:
         online_scanners: set[str] | None = None,
         unknown_threshold: float = DEFAULT_UNKNOWN_THRESHOLD,
         device_offset: float = 0.0,
+        allow_sync_train: bool = True,
     ) -> dict[str, Any]:
-        raw = self.get_model(zones).predict(
+        model = self.get_model(zones) if allow_sync_train else self._model
+        if model is None:
+            return {"zone": "unknown", "confidence": 0.0, "min_dist": float("inf"), "scores": {}}
+        raw = model.predict(
             live_rssi,
             online_scanners=online_scanners,
             unknown_threshold=unknown_threshold,
@@ -526,8 +547,8 @@ def zone_quality(
 
     receivers = {r for s in samples for r in (s.get("rssi") or {})}
     if len(zones) >= 2:
-        if model is None:
-            model = ZoneNeuralModel(zones)
+        if model is None or zone_name not in getattr(model, "zone_names", ()):
+            return {"samples": n, "receivers": len(receivers), "accuracy": None, "rating": "training"}
         step = max(1, n // 30)
         correct = 0
         tested = 0

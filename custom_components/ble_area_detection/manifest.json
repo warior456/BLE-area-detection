@@ -1,7 +1,7 @@
 {
   "domain": "ble_area_detection",
   "name": "BLE Area Detection",
-  "after_dependencies": ["private_ble_device", "esphome", "shelly"],
+  "after_dependencies": ["esphome", "shelly"],
   "categories": ["presence_location"],
   "codeowners": ["@warior456"],
   "config_flow": true,
@@ -14,5 +14,5 @@
     "numpy>=2.0.0",
     "scipy>=1.16.0"
   ],
-  "version": "0.2.7-beta.6"
+  "version": "0.2.7-beta.10"
 }

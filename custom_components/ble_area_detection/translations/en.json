@@ -16,6 +16,16 @@
   "options": {
     "step": {
       "init": {
+        "title": "BLE Area Detection Options",
+        "description": "Configure signal processing or manage Private BLE (IRK) devices.",
+        "menu_options": {
+          "settings": "Signal & panel settings",
+          "add_irk": "Add Private BLE device (IRK)",
+          "remove_irk": "Remove Private BLE device (IRK)"
+        }
+      },
+      "settings": {
+        "title": "Signal & panel settings",
         "data": {
           "show_sidebar_panel": "Show sidebar panel",
           "stale_timeout": "Device stale timeout (seconds)",
@@ -32,7 +42,31 @@
           "rssi_filter": "Minimum signal strength required for untracked devices to appear in Nearby discovery.",
           "unknown_threshold": "Maximum standardized distance to calibrated rooms before reporting unknown."
         }
+      },
+      "add_irk": {
+        "title": "Add Private BLE device (IRK)",
+        "description": "Enter a friendly name and the 16-byte Identity Resolving Key (32 hex characters or Base64) for your phone, watch, or tracker. Need help finding your IRK? See the [IRK guide]({irk_guide_url}) or [Home Assistant's Private BLE documentation]({ha_irk_docs_url}).",
+        "data": {
+          "name": "Device name",
+          "irk": "Identity Resolving Key (IRK)"
+        },
+        "data_description": {
+          "name": "Display name for this tracked device (for example, Alex Phone).",
+          "irk": "32-character hexadecimal or Base64-encoded 16-byte IRK."
+        }
+      },
+      "remove_irk": {
+        "title": "Remove Private BLE device (IRK)",
+        "description": "Select a configured Private BLE device to remove its IRK and stop tracking it.",
+        "data": {
+          "device": "Private BLE device"
+        }
       }
+    },
+    "error": {
+      "invalid_name": "Enter a device name.",
+      "invalid_irk": "Invalid IRK. Enter a 16-byte key as 32 hex characters or Base64.",
+      "irk_already_configured": "A device with this IRK is already configured."
     }
   },
   "issues": {

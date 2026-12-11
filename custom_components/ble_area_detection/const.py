@@ -3,6 +3,7 @@
 DOMAIN = "ble_area_detection"
 
 # Options / config keys
+CONF_IRK_DEVICES = "irk_devices"
 OPTION_SHOW_SIDEBAR_PANEL = "show_sidebar_panel"
 OPTION_POLL_INTERVAL = "poll_interval"
 OPTION_WALK_POLL_INTERVAL = "walk_poll_interval"
@@ -22,11 +23,6 @@ DEFAULT_AGGREGATION_MODE = "weighted_median"
 DEFAULT_RSSI_FILTER_DBM = -90
 DEFAULT_RSSI_FLOOR_DBM = -105.0
 DEFAULT_UNKNOWN_THRESHOLD = 2.2
-
-# Backward-compatible aliases
-STALE_DISTANCE_SECS = DEFAULT_STALE_TIMEOUT_S
-NORMAL_POLL_SECS = DEFAULT_POLL_INTERVAL_S
-WALK_POLL_SECS = DEFAULT_WALK_POLL_INTERVAL_S
 
 # Repair issue IDs
 ISSUE_RECALIBRATION_REQUIRED = "recalibration_required"

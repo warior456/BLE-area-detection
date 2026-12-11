@@ -27,6 +27,9 @@ _LOGGER = logging.getLogger(__name__)
 SCANNER_OFFLINE_MULTIPLIER = 2.0
 NEARBY_TTL_S = 30.0
 MAX_NEARBY_DEVICES = 150
+SEEN_CACHE_PRUNE_INTERVAL_S = 30.0
+MIN_SEEN_CACHE_TTL_S = 300.0
+MAX_SEEN_CACHE_SIZE = 4096
 
 
 def _weighted_median(
@@ -101,11 +104,16 @@ class BleScannerEngine:
         self._scanner_reg_cache: dict[str, dict[str, Any]] = {}
         # ignored/disabled scanner sources
         self._ignored_scanners: set[str] = set()
+        self._last_seen_prune_mono: float = 0.0
 
     def set_ignored_scanners(self, sources: list[str] | set[str] | tuple[str, ...]) -> None:
         self._ignored_scanners = {str(s) for s in (sources or []) if s}
         for pair in [k for k in self._buffers if k[1] in self._ignored_scanners]:
             del self._buffers[pair]
+        for pair in [k for k in self._seen_state if k[0] in self._ignored_scanners]:
+            del self._seen_state[pair]
+        for pair in [k for k in self._seen_ts if k[0] in self._ignored_scanners]:
+            del self._seen_ts[pair]
         for entry in self._nearby.values():
             scanners = entry.get("scanners") or {}
             for src in [s for s in scanners if s in self._ignored_scanners]:
@@ -321,7 +329,33 @@ class BleScannerEngine:
                 )
 
         self._prune_nearby(now_mono)
+        self._prune_seen_caches(now_mono, stale_timeout)
         return fresh_by_device
+
+    def _prune_seen_caches(self, now_mono: float, stale_timeout: float) -> None:
+        """Bound _seen_state and _seen_ts so rotating BLE RPAs cannot leak memory."""
+        over_cap = (
+            len(self._seen_state) > MAX_SEEN_CACHE_SIZE
+            or len(self._seen_ts) > MAX_SEEN_CACHE_SIZE
+        )
+        if not over_cap and (now_mono - self._last_seen_prune_mono) < SEEN_CACHE_PRUNE_INTERVAL_S:
+            return
+        self._last_seen_prune_mono = now_mono
+        cutoff = now_mono - max(stale_timeout * 4.0, MIN_SEEN_CACHE_TTL_S)
+
+        stale_state = [k for k, v in self._seen_state.items() if v[1] < cutoff]
+        for k in stale_state:
+            del self._seen_state[k]
+        if len(self._seen_state) > MAX_SEEN_CACHE_SIZE:
+            ordered = sorted(self._seen_state.items(), key=lambda kv: kv[1][1], reverse=True)
+            self._seen_state = dict(ordered[:MAX_SEEN_CACHE_SIZE])
+
+        stale_ts = [k for k, ts in self._seen_ts.items() if ts < cutoff]
+        for k in stale_ts:
+            del self._seen_ts[k]
+        if len(self._seen_ts) > MAX_SEEN_CACHE_SIZE:
+            ordered_ts = sorted(self._seen_ts.items(), key=lambda kv: kv[1], reverse=True)
+            self._seen_ts = dict(ordered_ts[:MAX_SEEN_CACHE_SIZE])
 
     def _record_nearby(
         self,
