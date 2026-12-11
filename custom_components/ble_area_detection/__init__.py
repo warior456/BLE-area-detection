@@ -13,7 +13,7 @@ from homeassistant.components import panel_custom
 from homeassistant.components.frontend import async_remove_panel
 from homeassistant.components.http import HomeAssistantView, StaticPathConfig
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
@@ -338,11 +338,14 @@ class BleAreaAPI(HomeAssistantView):
     requires_auth = True
 
     async def get(self, request):
+        user = request.get("hass_user")
+        if user is not None and not getattr(user, "is_admin", False):
+            return web.Response(status=403, text="Admin access required")
         try:
             return web.json_response(_state_payload(request.app["hass"]))
         except Exception as e:
             _LOGGER.exception("BLE Area state GET failed: %s", e)
-            return web.Response(status=500, text=f"Internal error: {e}")
+            return web.Response(status=500, text="Internal server error")
 
     async def post(self, request):
         user = request.get("hass_user")
@@ -993,18 +996,17 @@ async def _async_sync_sidebar_panel(hass: HomeAssistant, entry: BleAreaConfigEnt
     panels = hass_data.get("frontend_panels", {}) if isinstance(hass_data, dict) else {}
     show_panel = entry.options.get(OPTION_SHOW_SIDEBAR_PANEL, True)
     if show_panel:
-        if DOMAIN in panels:
-            async_remove_panel(hass, DOMAIN)
-        await panel_custom.async_register_panel(
-            hass,
-            frontend_url_path=DOMAIN,
-            webcomponent_name="ble-area-panel",
-            module_url=f"/{DOMAIN}/ble-area-panel.js",
-            sidebar_title="BLE Areas",
-            sidebar_icon="mdi:floor-plan",
-            require_admin=True,
-            embed_iframe=False,
-        )
+        if DOMAIN not in panels:
+            await panel_custom.async_register_panel(
+                hass,
+                frontend_url_path=DOMAIN,
+                webcomponent_name="ble-area-panel",
+                module_url=f"/{DOMAIN}/ble-area-panel.js",
+                sidebar_title="BLE Areas",
+                sidebar_icon="mdi:floor-plan",
+                require_admin=True,
+                embed_iframe=False,
+            )
     elif DOMAIN in panels:
         async_remove_panel(hass, DOMAIN)
 
@@ -1049,6 +1051,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: BleAreaConfigEntry) -> b
         hass, _tracking_loop(hass), name=f"{DOMAIN}_tracking"
     )
 
+    @callback
     def _on_reg_update(event):
         engine.invalidate_registry_cache()
         if event.event_type == "device_registry_updated" and event.data.get("action") == "update":
