@@ -135,7 +135,7 @@ def sync_tracked_sensors(hass) -> None:
     for entity in get_tracked_device_keys(hass):
         ensure_sensors_for_entity(hass, entity, sensors_cache, new_sensors)
     if new_sensors and callable(add_cb):
-        add_cb(new_sensors, update_before_add=True)
+        add_cb(new_sensors, update_before_add=False)
 
 
 def remove_tracked_sensors(hass, entity: str) -> None:
@@ -158,6 +158,7 @@ class BleAreaSensor(SensorEntity):
     """Published area sensor for a tracked BLE device."""
 
     _attr_has_entity_name = True
+    _attr_should_poll = False
 
     def __init__(
         self,
@@ -192,6 +193,7 @@ class BleAreaZoneSensor(SensorEntity):
     """Real HA sensor for people count in a calibrated area (auto-assigned to HA Area)."""
 
     _attr_has_entity_name = True
+    _attr_should_poll = False
     _attr_icon = "mdi:account-group"
 
     def __init__(self, zone_name: str, zslug: str) -> None:
@@ -214,6 +216,7 @@ class BleAreaPersonSensor(SensorEntity):
     """Real HA sensor for a person's active BLE area."""
 
     _attr_has_entity_name = True
+    _attr_should_poll = False
     _attr_icon = "mdi:account-badge"
 
     def __init__(self, person_id: str, pslug: str, person_name: str) -> None:
@@ -267,7 +270,7 @@ def ensure_zone_sensors(hass) -> None:
             zone_sensors[eid] = ent
             new_ents.append(ent)
     if new_ents and callable(add_cb):
-        add_cb(new_ents, update_before_add=True)
+        add_cb(new_ents, update_before_add=False)
     try:
         ent_reg = er.async_get(hass)
         for zname in zones:
@@ -309,7 +312,51 @@ def ensure_person_sensors(hass) -> None:
             person_sensors[eid] = ent
             new_ents.append(ent)
     if new_ents:
-        add_cb(new_ents, update_before_add=True)
+        add_cb(new_ents, update_before_add=False)
+
+
+def remove_zone_sensor(hass, zone_name: str) -> None:
+    """Remove cached BleAreaZoneSensor and its HA entity registry entry."""
+    zslug = re.sub(r"[^a-z0-9]+", "_", str(zone_name or "").lower()).strip("_")
+    if not zslug:
+        return
+    rt = get_runtime(hass)
+    zone_sensors = (rt.get("zone_sensors") if rt is not None else None) or {}
+    zone_sensors.pop(f"sensor.ble_area_zone_{zslug}", None)
+    try:
+        ent_reg = er.async_get(hass)
+        eid = ent_reg.async_get_entity_id("sensor", DOMAIN, f"ble_area_zone_{zslug}")
+        if eid:
+            ent_reg.async_remove(eid)
+    except Exception:
+        pass
+
+
+def prune_person_sensors(hass) -> None:
+    """Remove BleAreaPersonSensor entities for persons that no longer have trackers."""
+    rt = get_runtime(hass)
+    person_sensors = (rt.get("person_sensors") if rt is not None else None) or {}
+    persons_cfg = get_data(hass).get("persons") or {}
+    active_slugs = {
+        pid.split(".", 1)[1]
+        for pid, pcfg in persons_cfg.items()
+        if (pcfg or {}).get("trackers") and "." in pid
+    }
+    active_eids = {f"sensor.ble_area_person_{slug}_area" for slug in active_slugs}
+    for eid in [k for k in person_sensors if k not in active_eids]:
+        person_sensors.pop(eid, None)
+    try:
+        ent_reg = er.async_get(hass)
+        for entry in list(getattr(ent_reg, "entities", {}).values()):
+            if getattr(entry, "platform", None) != DOMAIN or getattr(entry, "domain", None) != "sensor":
+                continue
+            uid = str(getattr(entry, "unique_id", "") or "")
+            if uid.startswith("ble_area_person_") and uid.endswith("_area"):
+                pslug = uid[len("ble_area_person_") : -len("_area")]
+                if pslug not in active_slugs:
+                    ent_reg.async_remove(entry.entity_id)
+    except Exception:
+        pass
 
 
 async def async_setup_entry(hass, config_entry, async_add_entities):

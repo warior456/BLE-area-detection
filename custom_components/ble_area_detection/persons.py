@@ -247,7 +247,8 @@ class PersonTracker:
                     pent._attr_name = f"{name} BLE Area"
                     pent._state = new_val
                     pent._attrs = new_attrs
-                    pent.async_write_ha_state()
+                    if getattr(pent, "hass", None) is not None:
+                        pent.async_write_ha_state()
             if d.value in zone_counts:
                 zone_counts[d.value] += 1
             if changed and old is not None:
@@ -268,4 +269,5 @@ class PersonTracker:
             ent = zone_sensors.get(zeid)
             if ent is not None and ent._state != cnt:
                 ent._state = cnt
-                ent.async_write_ha_state()
+                if getattr(ent, "hass", None) is not None:
+                    ent.async_write_ha_state()

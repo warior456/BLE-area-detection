@@ -946,3 +946,153 @@ def test_frontend_view_removed_in_favor_of_static_paths():
     import ble_area_detection as init_mod
 
     assert not hasattr(init_mod, "BleAreaFrontendView")
+
+
+def test_sensors_disable_polling_and_guard_hass_none():
+    import ble_area_detection as init_mod
+    from ble_area_detection.models import BleAreaRuntimeData
+    from ble_area_detection.sensor import (
+        BleAreaPersonSensor,
+        BleAreaSensor,
+        BleAreaZoneSensor,
+        ensure_person_sensors,
+        ensure_zone_sensors,
+    )
+
+    dev_ent = BleAreaSensor("Area", "ble_area_dev1", "sensor.dev1_ble_area", "dev1")
+    zone_ent = BleAreaZoneSensor("Kitchen", "kitchen")
+    person_ent = BleAreaPersonSensor("person.alice", "alice", "Alice")
+    assert dev_ent._attr_should_poll is False
+    assert zone_ent._attr_should_poll is False
+    assert person_ent._attr_should_poll is False
+
+    writes = []
+
+    def _boom_write():
+        writes.append("called")
+
+    dev_ent.async_write_ha_state = _boom_write
+    rt = BleAreaRuntimeData(
+        data={
+            "zones": {"Kitchen": {"samples": []}},
+            "tracked_devices": {"dev1": {"key": "dev1", "name": "Phone"}},
+            "persons": {"person.alice": {"trackers": [{"key": "dev1", "kind": "phone", "charging": None}]}},
+            "tracking": {"dwell_s": 0, "stale_s": 120},
+        },
+        live={"dev1": {"zone": "Kitchen", "conf": 0.9, "updated": time.time()}},
+        sensors={"sensor.dev1_ble_area": dev_ent},
+        _async_add_entities=lambda ents, update_before_add=False: None,
+    )
+    entry = SimpleNamespace(runtime_data=rt)
+    states_map = {
+        "person.alice": SimpleNamespace(state="home", attributes={"friendly_name": "Alice"}),
+        "sensor.dev1_ble_area": SimpleNamespace(state="Kitchen", attributes={}),
+    }
+    hass = SimpleNamespace(
+        config_entries=SimpleNamespace(async_entries=lambda dom: [entry] if dom == "ble_area_detection" else []),
+        states=SimpleNamespace(get=lambda eid: states_map.get(eid)),
+        bus=SimpleNamespace(async_fire=lambda *a, **k: None),
+    )
+
+    # Before entity.hass is set, state updates must NOT call async_write_ha_state
+    init_mod._update_sensor_state(hass, "sensor.dev1_ble_area", "Kitchen", {"confidence": 0.9})
+    assert dev_ent.native_value == "Kitchen"
+    assert writes == []
+
+    ensure_person_sensors(hass)
+    ensure_zone_sensors(hass)
+    pent = rt.person_sensors["sensor.ble_area_person_alice_area"]
+    zent = rt.zone_sensors["sensor.ble_area_zone_kitchen"]
+    pent.async_write_ha_state = lambda: writes.append("person")
+    zent.async_write_ha_state = lambda: writes.append("zone")
+
+    pt = PersonTracker(hass)
+    pt.tick(time.time())
+    assert pent.native_value == "Kitchen"
+    assert zent.native_value == 1
+    assert writes == []
+
+    # Once entity.hass is attached, async_write_ha_state IS called
+    dev_ent.hass = hass
+    pent.hass = hass
+    zent.hass = hass
+    init_mod._update_sensor_state(hass, "sensor.dev1_ble_area", "Garage", {"confidence": 0.8})
+    assert "called" in writes
+
+
+def test_remove_zone_sensor_and_prune_person_sensors(monkeypatch):
+    from homeassistant.helpers import entity_registry as er
+    from ble_area_detection.models import BleAreaRuntimeData
+    from ble_area_detection.sensor import (
+        BleAreaPersonSensor,
+        BleAreaZoneSensor,
+        prune_person_sensors,
+        remove_zone_sensor,
+    )
+
+    removed = []
+    reg_entries = {
+        "sensor.ble_area_zone_kitchen": SimpleNamespace(
+            entity_id="sensor.ble_area_zone_kitchen",
+            platform="ble_area_detection",
+            domain="sensor",
+            unique_id="ble_area_zone_kitchen",
+        ),
+        "sensor.ble_area_person_alice_area": SimpleNamespace(
+            entity_id="sensor.ble_area_person_alice_area",
+            platform="ble_area_detection",
+            domain="sensor",
+            unique_id="ble_area_person_alice_area",
+        ),
+        "sensor.ble_area_person_bob_area": SimpleNamespace(
+            entity_id="sensor.ble_area_person_bob_area",
+            platform="ble_area_detection",
+            domain="sensor",
+            unique_id="ble_area_person_bob_area",
+        ),
+    }
+
+    class _FakeER:
+        entities = reg_entries
+
+        @staticmethod
+        def async_get_entity_id(domain, platform, unique_id):
+            for eid, e in reg_entries.items():
+                if e.domain == domain and e.platform == platform and e.unique_id == unique_id:
+                    return eid
+            return None
+
+        @staticmethod
+        def async_remove(eid):
+            removed.append(eid)
+            reg_entries.pop(eid, None)
+
+    monkeypatch.setattr(er, "async_get", lambda hass: _FakeER(), raising=False)
+
+    rt = BleAreaRuntimeData(
+        data={
+            "zones": {},
+            "persons": {
+                "person.alice": {"trackers": [{"key": "dev1"}]},
+                "person.bob": {"trackers": []},
+            },
+        },
+        zone_sensors={"sensor.ble_area_zone_kitchen": BleAreaZoneSensor("Kitchen", "kitchen")},
+        person_sensors={
+            "sensor.ble_area_person_alice_area": BleAreaPersonSensor("person.alice", "alice", "Alice"),
+            "sensor.ble_area_person_bob_area": BleAreaPersonSensor("person.bob", "bob", "Bob"),
+        },
+    )
+    entry = SimpleNamespace(runtime_data=rt)
+    hass = SimpleNamespace(
+        config_entries=SimpleNamespace(async_entries=lambda dom: [entry] if dom == "ble_area_detection" else [])
+    )
+
+    remove_zone_sensor(hass, "Kitchen")
+    assert "sensor.ble_area_zone_kitchen" not in rt.zone_sensors
+    assert "sensor.ble_area_zone_kitchen" in removed
+
+    prune_person_sensors(hass)
+    assert "sensor.ble_area_person_alice_area" in rt.person_sensors
+    assert "sensor.ble_area_person_bob_area" not in rt.person_sensors
+    assert "sensor.ble_area_person_bob_area" in removed

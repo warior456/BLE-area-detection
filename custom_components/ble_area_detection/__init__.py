@@ -52,7 +52,9 @@ from .sensor import (
     apply_device_alias,
     ensure_person_sensors,
     ensure_zone_sensors,
+    prune_person_sensors,
     remove_tracked_sensors,
+    remove_zone_sensor,
     sync_tracked_sensors,
     tracked_device_name,
 )
@@ -96,7 +98,8 @@ def _update_sensor_state(hass, cache_key: str, state: str, attrs: dict | None = 
     ent._state = state
     if attrs is not None:
         ent._attrs = attrs
-    ent.async_write_ha_state()
+    if getattr(ent, "hass", None) is not None:
+        ent.async_write_ha_state()
 
 
 async def _save_walk_samples(
@@ -419,6 +422,7 @@ class BleAreaAPI(HomeAssistantView):
             data = copy.deepcopy(get_data(hass))
             if data["zones"].pop(zone, None) is not None:
                 await save_data(hass, data)
+                remove_zone_sensor(hass, zone)
             return web.json_response(_state_payload(hass))
 
         if action == "rename_device":
@@ -443,6 +447,7 @@ class BleAreaAPI(HomeAssistantView):
             data["persons"] = persons_in
             await save_data(hass, data)
             ensure_person_sensors(hass)
+            prune_person_sensors(hass)
             persons_rt: PersonTracker | None = bucket.get("persons")
             if persons_rt:
                 persons_rt.tick(time.time())
@@ -927,6 +932,7 @@ def _register_services(hass: HomeAssistant) -> None:
                 translation_placeholders={"zone": zone},
             )
         await save_data(hass, data)
+        remove_zone_sensor(hass, zone)
 
     for name, fn in (
         ("zone_calibration_start", _start),
