@@ -758,14 +758,15 @@ def test_diagnostics_redacts_sensitive_fields():
     rt = BleAreaRuntimeData(
         data={
             "zones": {"Bureau": {"floor": "1st", "samples": [{"rssi": {"AA:BB:CC:DD:EE:FF": -60}}]}},
-            "tracked_devices": {"irk_secret123": {"key": "irk_secret123", "name": "Phone", "kind": "phone"}},
+            "tracked_devices": {"irk_secret123": {"key": "irk_secret123", "name": "Phone", "type": "irk"}},
             "device_aliases": {"irk_secret123": "Phone"},
             "device_offsets": {"irk_secret123": -3.0},
+            "device_timeouts": {"irk_secret123": {"stale_timeout": 20.0, "away_timeout": 90.0}},
             "persons": {"person.matteo": {}},
         },
         live={"irk_secret123": {"zone": "Bureau", "conf": 0.95}},
         scanner_engine=_FakeScannerEngine(),
-        fp_tracker=SimpleNamespace(zones={"Bureau": []}),
+        fp_tracker=SimpleNamespace(get_cached_model=lambda: object()),
         walk_sessions=SimpleNamespace(status=lambda: {"active": []}),
     )
     entry = SimpleNamespace(options={"stale_timeout": 45.0}, runtime_data=rt)
@@ -781,6 +782,9 @@ def test_diagnostics_redacts_sensitive_fields():
     assert diag["scanners"][0]["source"] == "**REDACTED**"
     assert diag["scanners"][0]["name"] == "Living Proxy"
     assert diag["tracked_devices"][0]["key"] == "**REDACTED**"
+    assert diag["tracked_devices"][0]["type"] == "irk"
+    assert diag["tracked_devices"][0]["stale_timeout"] == 20.0
+    assert diag["tracked_devices"][0]["away_timeout"] == 90.0
     assert diag["tracked_devices"][0]["live_zone"] == "Bureau"
 
 

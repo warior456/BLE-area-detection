@@ -42,15 +42,17 @@ async def async_get_config_entry_diagnostics(
     tracked = data.get("tracked_devices") or {}
 
     tracked_summary = []
+    device_timeouts = data.get("device_timeouts") or {}
     for key, dev in tracked.items():
         live_info = live.get(key) or {}
+        timeouts = device_timeouts.get(key) or {}
         tracked_summary.append(
             {
                 "key": key,
                 "name": (data.get("device_aliases") or {}).get(key) or dev.get("name"),
-                "kind": dev.get("kind"),
-                "stale_timeout": dev.get("stale_timeout"),
-                "away_timeout": dev.get("away_timeout"),
+                "type": dev.get("type"),
+                "stale_timeout": timeouts.get("stale_timeout"),
+                "away_timeout": timeouts.get("away_timeout"),
                 "live_zone": live_info.get("zone"),
                 "live_conf": live_info.get("conf"),
                 "has_offset": key in (data.get("device_offsets") or {}),
@@ -63,7 +65,7 @@ async def async_get_config_entry_diagnostics(
         "options": dict(entry.options or {}),
         "ble_config": _effective_ble_config(hass),
         "model": {
-            "trained": bool(fp_tracker is not None and getattr(fp_tracker, "zones", None)),
+            "trained": bool(fp_tracker is not None and fp_tracker.get_cached_model() is not None),
             "zone_count": len(zone_summary),
             "ignored_scanners": len(data.get("ignored_scanners") or []),
         },
