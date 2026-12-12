@@ -177,7 +177,7 @@ class BleAreaSensor(SensorEntity):
             identifiers={(DOMAIN, device_key)},
             name=alias or device_key,
             manufacturer="BLE Area Detection",
-            model="Walk-Calibrated BLE Area",
+            model="Tracked BLE Device",
         )
 
     @property
