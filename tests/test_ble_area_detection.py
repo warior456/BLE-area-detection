@@ -1382,3 +1382,90 @@ def test_setup_entry_registers_callback_reg_listeners(monkeypatch):
     assert "area_registry_updated" in listeners
     assert getattr(listeners["device_registry_updated"], "_hass_callback", False) is True
     assert getattr(listeners["area_registry_updated"], "_hass_callback", False) is True
+
+
+def test_async_ensure_model_survives_cancelled_training_task():
+    import asyncio
+
+    async def _run():
+        tracker = fp.FingerprintTracker()
+        zones1 = {"Kitchen": {"samples": [{"rssi": {"s1": -55.0}}], "updated_at": 1.0}}
+        zones2 = {"Kitchen": {"samples": [{"rssi": {"s1": -55.0}}, {"rssi": {"s1": -56.0}}], "updated_at": 2.0}}
+
+        gate = asyncio.Event()
+        first_started = asyncio.Event()
+        call_count = 0
+
+        async def _fake_executor(fn):
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                first_started.set()
+                await gate.wait()
+            return fn()
+
+        hass = SimpleNamespace(
+            async_create_background_task=lambda coro, name=None: asyncio.create_task(coro),
+            async_add_executor_job=_fake_executor,
+        )
+
+        waiter = asyncio.create_task(tracker.async_ensure_model(hass, zones1))
+        await first_started.wait()
+
+        # Superseding the in-flight training cancels task 1; async_ensure_model must not raise CancelledError.
+        t2 = tracker.start_background_training(hass, zones2)
+        assert t2 is not None
+        res = await waiter
+        assert res is None or isinstance(res, fp.ZoneNeuralModel)
+
+        # Next tick picks up the new training and produces a trained model.
+        model = await tracker.async_ensure_model(hass, zones2)
+        assert model is not None
+        assert tracker.needs_training(zones2) is False
+
+        # Cancelling via clear_model while awaiting must also not raise CancelledError.
+        call_count = 0
+        first_started.clear()
+        tracker.clear_model()
+        waiter2 = asyncio.create_task(tracker.async_ensure_model(hass, zones1))
+        await first_started.wait()
+        tracker.clear_model()
+        assert await waiter2 is None
+
+        # Cancelling the awaiting caller itself must still propagate CancelledError.
+        call_count = 0
+        first_started.clear()
+        waiter3 = asyncio.create_task(tracker.async_ensure_model(hass, zones1))
+        await first_started.wait()
+        waiter3.cancel()
+        cancelled = False
+        try:
+            await waiter3
+        except asyncio.CancelledError:
+            cancelled = True
+        assert cancelled is True
+        tracker.stop_background_training()
+
+    asyncio.run(_run())
+
+
+def test_parse_irk_base64_reverses_byte_order():
+    import base64
+
+    irk_hex = "00112233445566778899aabbccddeeff"
+    expected_bytes = bytes.fromhex(irk_hex)
+    irk_b64 = base64.b64encode(bytes(reversed(expected_bytes))).decode("ascii")
+
+    parsed_hex = parse_irk(irk_hex)
+    parsed_b64 = parse_irk(irk_b64)
+    assert parsed_hex == expected_bytes
+    assert parsed_b64 == expected_bytes
+    assert irk_key_from_bytes(parsed_b64) == irk_key_from_bytes(parsed_hex)
+
+    resolver = IdentityResolver(encrypt_fn=_fake_encrypt)
+    key = irk_key_from_bytes(parsed_b64)
+    resolver.sync_irk_entries({key: {"name": "Phone", "irk": irk_b64}})
+    resolver.sync_tracked_devices({key: {"key": key, "type": "private_ble", "name": "Phone"}})
+
+    rpa = _make_rpa(expected_bytes, b"\x01\x02\x03")
+    assert resolver.resolve(rpa, now=10.0) == key
