@@ -64,7 +64,7 @@ def irk_key_from_bytes(irk_bytes: bytes) -> str:
 
 
 def parse_irk(raw: Any) -> bytes | None:
-    """Decode a 16-byte IRK from bytes, 32-char hex, or base64."""
+    """Decode a 16-byte IRK from bytes, 32-char hex, or base64 (reversed byte order)."""
     if isinstance(raw, (bytes, bytearray)):
         return bytes(raw) if len(raw) == 16 else None
     if not isinstance(raw, str):
@@ -81,7 +81,7 @@ def parse_irk(raw: Any) -> bytes | None:
     try:
         decoded = base64.b64decode(s, validate=True)
         if len(decoded) == 16:
-            return decoded
+            return bytes(reversed(decoded))
     except Exception:
         pass
     return None
