@@ -446,7 +446,11 @@ class FingerprintTracker:
             return self._model
         task = self.start_background_training(hass, zones)
         if task is not None:
-            await task
+            await asyncio.wait({task})
+            if not task.cancelled():
+                exc = task.exception()
+                if exc is not None:
+                    raise exc
         return self._model
 
     def update(
