@@ -1469,3 +1469,58 @@ def test_parse_irk_base64_reverses_byte_order():
 
     rpa = _make_rpa(expected_bytes, b"\x01\x02\x03")
     assert resolver.resolve(rpa, now=10.0) == key
+
+
+def test_async_ensure_model_handles_training_failure_without_retry_loop():
+    import asyncio
+
+    async def _run():
+        tracker = fp.FingerprintTracker()
+        zones1 = {"Kitchen": {"samples": [{"rssi": {"s1": -55.0}}], "updated_at": 1.0}}
+        zones2 = {"Kitchen": {"samples": [{"rssi": {"s1": -55.0}}, {"rssi": {"s1": -56.0}}], "updated_at": 2.0}}
+        zones3 = {"Kitchen": {"samples": [{"rssi": {"s1": -55.0}}, {"rssi": {"s1": -57.0}}], "updated_at": 3.0}}
+
+        fail_next = False
+        calls = 0
+
+        async def _fake_executor(fn):
+            nonlocal calls
+            calls += 1
+            if fail_next:
+                raise RuntimeError("boom")
+            return fn()
+
+        hass = SimpleNamespace(
+            async_create_background_task=lambda coro, name=None: asyncio.create_task(coro),
+            async_add_executor_job=_fake_executor,
+        )
+
+        # Initial training succeeds.
+        m1 = await tracker.async_ensure_model(hass, zones1)
+        assert m1 is not None
+        assert calls == 1
+
+        # Subsequent training fails: must not raise, must keep previous model, and must not retry same sig.
+        fail_next = True
+        m_after_fail = await tracker.async_ensure_model(hass, zones2)
+        assert m_after_fail is m1
+        assert calls == 2
+        assert tracker.needs_training(zones2) is False
+        assert await tracker.async_ensure_model(hass, zones2) is m1
+        assert calls == 2
+
+        # Changing zones clears the skip and trains normally again.
+        fail_next = False
+        assert tracker.needs_training(zones3) is True
+        m3 = await tracker.async_ensure_model(hass, zones3)
+        assert m3 is not None and m3 is not m1
+        assert calls == 3
+
+        # clear_model() also clears _failed_sig so retrying the same zones works after reset.
+        fail_next = True
+        await tracker.async_ensure_model(hass, zones2)
+        assert tracker.needs_training(zones2) is False
+        tracker.clear_model()
+        assert tracker.needs_training(zones2) is True
+
+    asyncio.run(_run())

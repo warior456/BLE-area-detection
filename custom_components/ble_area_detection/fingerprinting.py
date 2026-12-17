@@ -334,6 +334,7 @@ class FingerprintTracker:
         self._unknown_streak: dict[str, int] = {}
         self._model: ZoneNeuralModel | None = None
         self._model_sig: tuple | None = None
+        self._failed_sig: tuple | None = None
         self._training_task: asyncio.Task | None = None
         self._training_sig: tuple | None = None
         self._training_progress: dict[str, Any] | None = None
@@ -365,11 +366,15 @@ class FingerprintTracker:
         self.stop_background_training()
         self._model = None
         self._model_sig = None
+        self._failed_sig = None
 
     def needs_training(self, zones: dict[str, dict[str, Any]]) -> bool:
         if not any(isinstance(zd, dict) and zd.get("samples") for zd in zones.values()):
             return False
-        return self._model is None or self.zones_signature(zones) != self._model_sig
+        sig = self.zones_signature(zones)
+        if sig == self._failed_sig:
+            return False
+        return self._model is None or sig != self._model_sig
 
     def training_status(self) -> dict[str, Any] | None:
         if self._training_task is None or self._training_task.done():
@@ -425,7 +430,15 @@ class FingerprintTracker:
                 if self._training_sig == sig:
                     self._model = model
                     self._model_sig = sig
+                    self._failed_sig = None
                 return model
+            except asyncio.CancelledError:
+                raise
+            except Exception as err:
+                if self._training_sig == sig:
+                    self._failed_sig = sig
+                _LOGGER.warning("BLE Area model training failed: %s", err)
+                return None
             finally:
                 if self._training_sig == sig:
                     self._training_progress = None
@@ -444,13 +457,17 @@ class FingerprintTracker:
         sig = self.zones_signature(zones)
         if self._model is not None and sig == self._model_sig:
             return self._model
+        if sig == self._failed_sig:
+            return self._model
         task = self.start_background_training(hass, zones)
         if task is not None:
             await asyncio.wait({task})
             if not task.cancelled():
                 exc = task.exception()
                 if exc is not None:
-                    raise exc
+                    if self._training_sig == sig or self._training_sig is None:
+                        self._failed_sig = sig
+                    _LOGGER.warning("BLE Area model training failed: %s", exc)
         return self._model
 
     def update(
