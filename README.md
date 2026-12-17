@@ -83,6 +83,8 @@ In short:
 
 *(To delete a stored IRK later, open **Configure → Remove Private BLE device (IRK)**.)*
 
+> **Note (upgrading from before v0.2.8):** Base64 IRK byte order was fixed in v0.2.8 to match Home Assistant's Private BLE Device format. Existing keys aren't migrated automatically—if you previously entered an IRK in Base64, remove it and enter it again.
+
 ---
 
 ## Entities Created
