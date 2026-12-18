@@ -1,5 +1,7 @@
 # BLE Area Detection
 
+[![hacs_badge](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/integration)
+
 Room-level Bluetooth presence for Home Assistant — **no floor plan or Bermuda required**.
 
 Instead of drawing rooms on a map or placing receivers on coordinates, you walk around each room for ~40–120 seconds with your phone or smartwatch. **BLE Area Detection** reads raw RSSI directly from Home Assistant's native Bluetooth stack (`habluetooth` — ESPHome proxies, Shelly gateways, and local adapters) in memory, learns the signal fingerprint of each room, and reports which room each device and person is in.
@@ -21,16 +23,22 @@ Instead of drawing rooms on a map or placing receivers on coordinates, you walk 
 ## Installation
 
 ### Option 1: HACS (Recommended)
-1. Open **HACS → Integrations → ⋮ → Custom repositories**.
-2. Add `https://github.com/warior456/BLE-area-detection` with category **Integration**.
-3. Search for **BLE Area Detection**, download it, and **restart Home Assistant**.
+
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=warior456&repository=BLE-area-detection&category=integration)
+
+1. Open **HACS** in Home Assistant (or click the button above).
+2. Search for **BLE Area Detection**.
+3. Click **Download**, then **restart Home Assistant**.
 
 ### Option 2: Manual
 1. Copy `custom_components/ble_area_detection` into your Home Assistant `/config/custom_components/` folder.
 2. **Restart Home Assistant**.
 
 ### Add the Integration
-Go to **Settings → Devices & services → Add integration**, search for **BLE Area Detection**, and click **Submit**.
+
+[![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=ble_area_detection)
+
+Go to **Settings → Devices & services → Add integration** (or click the button above), search for **BLE Area Detection**, and click **Submit**.
 
 ---
 
